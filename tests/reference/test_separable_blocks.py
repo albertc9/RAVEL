@@ -228,7 +228,7 @@ def test_refresh_preserves_the_plan_and_rebuilds_the_arithmetic_of_a_separable_p
 
     renewed = refresh(project, model).manifest
 
-    assert renewed["schema_version"] == 9
+    assert renewed["schema_version"] == 10
     assert renewed["architecture_envelope_sha256"] == original["architecture_envelope_sha256"]
     for before, after in zip(original["resolved_design"]["stages"], renewed["resolved_design"]["stages"]):
         assert (before["strategy"], before["operation_ids"], before.get("arithmetic_schedule")) == (

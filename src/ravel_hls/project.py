@@ -114,7 +114,7 @@ class Project:
     def build(self) -> Any:
         """Run Vitis HLS for this project and attach its synthesis measurements."""
 
-        if self.manifest.get("schema_version") not in {2, 3, 4, 5, 6, 7, 8, 9}:
+        if self.manifest.get("schema_version") not in {2, 3, 4, 5, 6, 7, 8, 9, 10}:
             raise BuildError(
                 "Vitis builds require a schema-v2 through schema-v7 RAVEL project"
             )
@@ -178,9 +178,10 @@ def open_project(path: str | Path) -> RavelProject:
         7,
         8,
         9,
+        10,
     }:
         raise ProjectGenerationError(
-            "RAVEL project manifest schema_version must be 1, 2, 3, 4, 5, 6, 7, 8, or 9"
+            "RAVEL project manifest schema_version must be 1, 2, 3, 4, 5, 6, 7, 8, 9, or 10"
         )
     implementation_plan = manifest.get("implementation_plan")
     if (

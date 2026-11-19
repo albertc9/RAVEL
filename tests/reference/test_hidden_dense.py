@@ -55,6 +55,32 @@ def test_two_products_of_a_step_share_one_multiplier_where_the_device_ports_are_
     assert "dense_matrix_shared_stream" in (project.path / "firmware/nnet_utils/ravel_dense.h").read_text()
 
 
+def test_refresh_keeps_the_generation_and_the_recorded_dense_engine_of_a_real_aria180_project(tmp_path):
+    from pathlib import Path
+    from zipfile import ZipFile
+
+    from ravel_hls import Project, refresh
+
+    path = tmp_path / "aria180_fixture"
+    with ZipFile(Path(__file__).parent / "fixtures/aria180_refresh.zip") as archive:
+        archive.extractall(path)
+    original = Project.open(path)
+    assert original.manifest["schema_version"] == 9
+    assert original.manifest["profile"]["generation"]["version"] == "1.8.0"
+    assert original.status["source_integrity"] == "clean"
+    dense = lambda manifest: next(stage["dense"] for stage in manifest["resolved_design"]["stages"]
+                                  if stage["strategy"]["id"] == "aria-dense-matrix")
+    recorded = dense(original.manifest)
+    assert "packing" not in recorded
+
+    renewed = refresh(original, hidden_chain())
+
+    assert renewed.manifest["profile"]["generation"]["version"] == "1.8.0"
+    assert dense(renewed.manifest) == recorded
+    header = (renewed.path / "firmware/nnet_utils/ravel_dense.h").read_text()
+    assert "dense_matrix_stream" in header and "dense_matrix_shared_stream" not in header
+
+
 def test_the_output_lanes_of_the_hidden_dense_follow_the_interval_target():
     relaxed = analyze(hidden_chain(), {"HLS": KU5P, "Optimization": {"TargetII": 400}}).to_dict()["resolved_design"]
     fastest = analyze(hidden_chain(), {"HLS": KU5P}).to_dict()["resolved_design"]
