@@ -2,7 +2,8 @@
 
 // RAVEL Aria wide-stream types.
 typedef nnet::array<{{ input_precision }}, {{ temporal_pack }}*{{ channels_per_row }}> {{ input_wide_type }};
-typedef nnet::array<{{ conv_precision }}, {{ values_per_internal_word }}> {{ conv_wide_type }};
+{% if input_conversion %}typedef nnet::array<{{ input_conversion.source_cpp }}, {{ temporal_pack }}*{{ channels_per_row }}> {{ input_port_type }};
+{% endif %}typedef nnet::array<{{ conv_precision }}, {{ values_per_internal_word }}> {{ conv_wide_type }};
 typedef nnet::array<{{ activation_precision }}, {{ values_per_internal_word }}> {{ activation_wide_type }};
 typedef nnet::array<{{ pool_precision }}, {{ values_per_internal_word }}> {{ pool_wide_type }};
 

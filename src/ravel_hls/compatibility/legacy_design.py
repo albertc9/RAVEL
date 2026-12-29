@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 from ..domain import ParameterPayload
+from ..domain.graph import NumericType
 
 def _shape_size(shape: list[int]) -> int:
     result = 1
@@ -84,17 +85,40 @@ def _rendering_contract(
         contract["dense_function"] = "dense_wide_stream"
     return contract
 
+def _input_conversion(model_facts, plan, rendering, precision: str | None) -> dict[str, Any] | None:
+    """The stage from a fixed core input type to the type of the model's first quantizer.
+
+    None when no type is requested, or when every code of it is already a value
+    of the model's type in the same layout.
+    """
+    if precision is None:
+        return None
+    source = NumericType.from_cpp(precision)
+    target = NumericType(**model_facts["operations"][0]["outputs"][0]["numeric_type"])
+    if source.preserves_codes_in(target):
+        return None
+    binding = rendering["operations"]["input_0"]
+    return {
+        "id": "first-quantizer-at-input", "version": 1,
+        "source": source.to_dict(), "target": target.to_dict(),
+        "source_cpp": source.to_cpp(),
+        "source_type": _wide_type_name(binding["output_type"], f"fixed_x{plan['temporal_pack']}"),
+        "stream": f"{binding['output_symbol']}_quantized",
+        "words": plan["input_words_per_inference"],
+    }
+
+
 def _wide_type_name(type_name: str, suffix: str) -> str:
     stem = type_name[:-2] if type_name.endswith("_t") else type_name
     return f"{stem}_{suffix}_t"
 
 def _predicted_interface(
-    model_facts: Mapping[str, Any], plan: Mapping[str, Any]
+    model_facts: Mapping[str, Any], plan: Mapping[str, Any], conversion: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     operations = model_facts["operations"]
     input_tensor = operations[0]["outputs"][0]
     output_tensor = operations[-1]["outputs"][0]
-    input_width = input_tensor["numeric_type"]["width"]
+    input_width = (conversion["source"] if conversion else input_tensor["numeric_type"])["width"]
     output_width = output_tensor["numeric_type"]["width"]
     input_slot_width = max(8, 1 << (input_width - 1).bit_length())
     output_slot_width = max(8, 1 << (output_width - 1).bit_length())

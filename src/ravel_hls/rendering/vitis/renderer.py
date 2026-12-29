@@ -78,11 +78,16 @@ def render_aria_project(
     pooling = rendering["operations"]["max_pool2d_0"]
     dense = rendering["operations"][rendering.get("output_operation", "dense_0")]
     streams = rendering["streams"]
+    conversion = rendering.get("input_conversion")
     context = {
         "project_name": project_name,
         "input_name": input_value["output_symbol"],
         "output_name": dense["output_symbol"],
+        "input_conversion": conversion,
+        # The type and stream at the port, and those the first stage reads.
+        "input_port_type": conversion["source_type"] if conversion else rendering["types"]["input_wide"],
         "input_wide_type": rendering["types"]["input_wide"],
+        "input_stream": conversion["stream"] if conversion else input_value["output_symbol"],
         "conv_wide_type": rendering["types"]["convolution_wide"],
         "activation_wide_type": rendering["types"]["activation_wide"],
         "pool_wide_type": rendering["types"]["pooling_wide"],

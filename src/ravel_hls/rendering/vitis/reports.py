@@ -42,6 +42,8 @@ def report_bindings(design: Mapping[str, Any]) -> list[dict[str, Any]]:
         else:
             functions = [{"name": "dense_wide_stream"}]
         bindings.append({"stage_id": operation_ids[0], "functions": functions})
+    if "input_conversion" in rendering:
+        bindings.append({"stage_id": "input_0", "functions": [{"name": "convert_input"}]})
     for index, bridge in enumerate(design["bridges"]):
         from math import prod
         bindings.append({"stage_id": f"bridge_{index}", "functions": [{"name": "repack", "config": f"{prod(bridge['input']['shape'])}u"}]})

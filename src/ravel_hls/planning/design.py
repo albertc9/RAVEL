@@ -4,7 +4,7 @@ from ..domain.graph import GraphFacts
 from ..domain.temporal import recognize_temporal_chain, support_findings
 from ..profiles.aria.plan import build_implementation_plan
 from ..planning.temporal import plan_temporal_chain
-from ..compatibility.legacy_design import _parameter_bindings, _predicted_interface, _rendering_contract
+from ..compatibility.legacy_design import _input_conversion, _parameter_bindings, _predicted_interface, _rendering_contract
 from ..manifest import canonical_sha256
 from .calibration import WINDOW_COST_PROFILE, CONSTANT_MATRIX_COST_PROFILE
 from .search import SEARCH_POLICY
@@ -34,7 +34,11 @@ def resolve_model_design(generation, facts: GraphFacts, frontend_provenance, cho
                 "findings": strategy_findings,
             }
         else:
-            interface = _predicted_interface(model_facts, plan)
+            rendering = _rendering_contract(native, plan)
+            conversion = _input_conversion(model_facts, plan, rendering, (hls or {}).get("InputPrecision"))
+            if conversion is not None:
+                rendering["input_conversion"] = conversion
+            interface = _predicted_interface(model_facts, plan, conversion)
             coefficient_realization = None
             if "phara" in plan:
                 coefficient_realization = (
@@ -58,7 +62,7 @@ def resolve_model_design(generation, facts: GraphFacts, frontend_provenance, cho
                 parameter_bindings=_parameter_bindings(
                     model_facts, parameter_payload
                 ),
-                rendering=_rendering_contract(native, plan),
+                rendering=rendering,
                 coefficient_realization=coefficient_realization,
             )
     multi_report = {}

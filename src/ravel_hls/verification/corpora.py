@@ -22,16 +22,47 @@ class Corpus:
     record: dict[str, Any]
 
 
-def prepare_corpora(config: Mapping[str, Any], supplied: Any, facts: Mapping[str, Any]) -> tuple[Corpus, ...]:
-    """Always generate numeric-contract-v2; normalize each supplied input once."""
+def _code_range(numeric: Mapping[str, Any]) -> tuple[int, int]:
+    limit = (1 << (numeric["width"] - int(numeric["signed"]))) - 1
+    return -limit if numeric["signed"] and numeric["saturation"] == "SAT_SYM" else (-(limit + 1) if numeric["signed"] else 0), limit
+
+
+def _codes_in(values: np.ndarray, numeric: Mapping[str, Any]) -> np.ndarray:
+    """The integer codes of `values` in a fixed-point type, with its rounding and overflow modes."""
+    if numeric["rounding"] not in _ROUNDING:
+        raise ConfigurationError("Unsupported input quantization contract for verification")
+    lower, limit = _code_range(numeric)
+    rounded = _ROUNDING[numeric["rounding"]](values.astype(np.float64) * 2 ** (numeric["width"] - numeric["integer"]))
+    if numeric["saturation"] in {"SAT", "SAT_SYM"}:
+        rounded = np.clip(rounded, lower, limit)
+    elif numeric["saturation"] == "WRAP":
+        rounded = (rounded - lower) % (limit - lower + 1) + lower
+    else:
+        raise ConfigurationError("Unsupported input quantization contract for verification")
+    return rounded.astype(np.int64)
+
+
+def quantize(values: np.ndarray, numeric: Mapping[str, Any]) -> np.ndarray:
+    """The values a fixed-point type holds after `values` are assigned to it."""
+    return _codes_in(values, numeric).astype(np.float64) / 2 ** (numeric["width"] - numeric["integer"])
+
+
+def prepare_corpora(config: Mapping[str, Any], supplied: Any, facts: Mapping[str, Any],
+                    core_input: Mapping[str, Any] | None = None) -> tuple[Corpus, ...]:
+    """Always generate numeric-contract-v2; normalize each supplied input once.
+
+    The inputs are values of the core input type, which is the type of the
+    model's first quantizer unless `core_input` states another one.
+    """
     tensor = facts["operations"][0]["outputs"][0]
+    if core_input is not None:
+        tensor = {**tensor, "numeric_type": dict(core_input)}
     numeric = tensor["numeric_type"]
     shape = tuple(tensor["shape"])
     initial, patterns = _numeric_contract_codes(max(16, config["Verification"].get("Samples", 32)), shape, numeric, config["Verification"].get("Seed", 0))
     scale = 2 ** (numeric["width"] - numeric["integer"])
     codes = [item.copy() for item in initial]
-    limit = (1 << (numeric["width"] - int(numeric["signed"]))) - 1
-    lower = -limit if numeric["signed"] and numeric["saturation"] == "SAT_SYM" else (-(limit + 1) if numeric["signed"] else 0)
+    lower, limit = _code_range(numeric)
     rows = {0, shape[0] - 1}
     receptive_field, jump = 1, 1
     for operation in facts["operations"]:
@@ -79,16 +110,7 @@ def prepare_corpora(config: Mapping[str, Any], supplied: Any, facts: Mapping[str
         inputs, supplied_record = prepare_stimuli(config, supplied, tensor)
         if not np.all(np.isfinite(inputs)):
             raise ConfigurationError("verification_inputs must contain finite numeric values")
-        if numeric["rounding"] not in _ROUNDING:
-            raise ConfigurationError("Unsupported input quantization contract for verification")
-        rounded = _ROUNDING[numeric["rounding"]](inputs.astype(np.float64) * scale)
-        if numeric["saturation"] in {"SAT", "SAT_SYM"}:
-            rounded = np.clip(rounded, lower, limit)
-        elif numeric["saturation"] == "WRAP":
-            rounded = (rounded - lower) % (limit - lower + 1) + lower
-        else:
-            raise ConfigurationError("Unsupported input quantization contract for verification")
-        supplied_codes = rounded.astype(np.int64)
+        supplied_codes = _codes_in(inputs, numeric)
         normalized = supplied_codes.astype(np.float64) / scale
         record = _record(normalized, supplied_codes, numeric, "supplied")
         record["supplied_content_sha256"] = supplied_record["content_sha256"]

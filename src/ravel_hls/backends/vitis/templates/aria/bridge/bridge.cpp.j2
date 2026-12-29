@@ -14,9 +14,9 @@ size_t trace_type_size = sizeof(double);
 } // namespace nnet
 
 template <typename scalar_T>
-void pack_aria_input(scalar_T *logical_input, hls::stream<{{ input_wide_type }}> &packed_input) {
+void pack_aria_input(scalar_T *logical_input, hls::stream<{{ input_port_type }}> &packed_input) {
     for (unsigned word_index = 0; word_index < {{ input_words_per_inference }}; word_index++) {
-        {{ input_wide_type }} word;
+        {{ input_port_type }} word;
         for (unsigned row = 0; row < {{ temporal_pack }}; row++) {
             for (unsigned channel = 0; channel < {{ channels_per_row }}; channel++) {
                 word[row * {{ channels_per_row }} + channel] = logical_input[(word_index * {{ temporal_pack }} + row) * {{ channels_per_row }} + channel];
@@ -63,7 +63,7 @@ void collect_trace_output(struct trace_data *outputs) {
 }
 
 void {{ project_name }}_float(float *{{ input_name }}, float *{{ output_name }}) {
-    hls::stream<{{ input_wide_type }}> {{ input_name }}_ap("{{ input_name }}");
+    hls::stream<{{ input_port_type }}> {{ input_name }}_ap("{{ input_name }}");
     pack_aria_input({{ input_name }}, {{ input_name }}_ap);
     hls::stream<{{ output_type }}> {{ output_name }}_ap("{{ output_name }}");
     {{ project_name }}({{ input_name }}_ap, {{ output_name }}_ap);
@@ -71,7 +71,7 @@ void {{ project_name }}_float(float *{{ input_name }}, float *{{ output_name }})
 }
 
 void {{ project_name }}_double(double *{{ input_name }}, double *{{ output_name }}) {
-    hls::stream<{{ input_wide_type }}> {{ input_name }}_ap("{{ input_name }}");
+    hls::stream<{{ input_port_type }}> {{ input_name }}_ap("{{ input_name }}");
     pack_aria_input({{ input_name }}, {{ input_name }}_ap);
     hls::stream<{{ output_type }}> {{ output_name }}_ap("{{ output_name }}");
     {{ project_name }}({{ input_name }}_ap, {{ output_name }}_ap);

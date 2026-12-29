@@ -20,7 +20,11 @@
         "Backend": {"const": "Vitis", "default": "Vitis"},
         "IOType": {"const": "io_stream", "default": "io_stream"},
         "Part": {"type": ["string", "null"]},
-        "ClockPeriod": {"type": ["number", "null"], "exclusiveMinimum": 0}
+        "ClockPeriod": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "InputPrecision": {
+          "type": ["string", "null"],
+          "description": "Optional fixed type of the core input, such as ap_fixed<10,5>; the core then applies the first quantizer of the model inside."
+        }
       }
     },
     "Optimization": {

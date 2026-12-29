@@ -7,7 +7,12 @@ conversion is explicit and exists only at the extraction/serialization seams.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import re
 from typing import Mapping, TypeAlias
+
+_FIXED_TYPE = re.compile(r"ap_(?P<unsigned>u?)fixed<(?P<width>\d+),(?P<integer>-?\d+)"
+                         r"(?:,AP_(?P<rounding>TRN|RND|RND_CONV)(?:,AP_(?P<saturation>WRAP|SAT|SAT_SYM)(?:,0)?)?)?>")
+MAX_DECLARED_WIDTH = 32
 
 
 Scalar: TypeAlias = str | int | float | bool | None
@@ -35,6 +40,20 @@ class NumericType:
     rounding: str | None
     saturation: str | None
     saturation_bits: int = 0
+
+    @classmethod
+    def from_cpp(cls, text: str) -> NumericType:
+        """Read a type written as `ap_fixed<W,I>`, with optional rounding and overflow modes."""
+        match = _FIXED_TYPE.fullmatch(text.replace(" ", "")) if isinstance(text, str) else None
+        if match is None or not 1 <= int(match["width"]) <= MAX_DECLARED_WIDTH:
+            raise ValueError(f"expected ap_fixed<W,I> or ap_ufixed<W,I> of at most {MAX_DECLARED_WIDTH} bits, "
+                             "optionally with an AP_TRN, AP_RND or AP_RND_CONV and an AP_WRAP, AP_SAT or AP_SAT_SYM mode")
+        return cls("fixed", int(match["width"]), int(match["integer"]), not match["unsigned"],
+                   match["rounding"] or "TRN", match["saturation"] or "WRAP")
+
+    def to_cpp(self) -> str:
+        return (f"ap_{'' if self.signed else 'u'}fixed<{self.width},{self.integer},"
+                f"AP_{self.rounding},AP_{self.saturation},{self.saturation_bits}>")
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)

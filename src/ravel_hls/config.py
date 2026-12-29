@@ -27,6 +27,21 @@ _VITIS_STAGE_DEFAULTS = {
 }
 
 
+def _input_precision(hls: Mapping[str, Any]) -> dict[str, str]:
+    """The fixed core input type, as a mapping that is empty when the model's own type is kept."""
+    precision = hls.get("InputPrecision")
+    if precision is None:
+        return {}
+    # Imported here so that the command line starts without the numeric packages.
+    from .domain.graph import NumericType
+
+    try:
+        NumericType.from_cpp(precision)
+    except ValueError as error:
+        raise ConfigurationError(f"HLS.InputPrecision is not supported: {error}") from error
+    return {"InputPrecision": precision}
+
+
 def _resolve_optimization(values: Any) -> dict[str, Any]:
     if values is None:
         return dict(_AGGRESSIVE_SPECIALIZATION)
@@ -104,7 +119,7 @@ def validate_public_config(values: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(hls, Mapping):
         raise ConfigurationError("HLS must be a mapping")
     unknown_hls = sorted(
-        hls.keys() - {"Backend", "IOType", "Part", "ClockPeriod"}
+        hls.keys() - {"Backend", "IOType", "Part", "ClockPeriod", "InputPrecision"}
     )
     if unknown_hls:
         raise ConfigurationError(
@@ -184,6 +199,7 @@ def validate_public_config(values: Mapping[str, Any]) -> dict[str, Any]:
             "IOType": io_type,
             "Part": part,
             "ClockPeriod": clock_period,
+            **_input_precision(hls),
         },
         "Optimization": _resolve_optimization(values.get("Optimization")),
         "Verification": dict(normalized_verification),
@@ -292,7 +308,7 @@ class RavelConfig(Mapping[str, Any]):
             raise ConfigurationError("Project.ForceReplace must be a boolean")
         unknown_hls_fields = sorted(
             hls.keys()
-            - {"Backend", "IOType", "Part", "ClockPeriod", "Config"}
+            - {"Backend", "IOType", "Part", "ClockPeriod", "InputPrecision", "Config"}
         )
         if unknown_hls_fields:
             raise ConfigurationError(
@@ -372,6 +388,7 @@ class RavelConfig(Mapping[str, Any]):
                 "IOType": io_type,
                 "Part": part,
                 "ClockPeriod": clock_period,
+                **_input_precision(hls),
                 "Config": deepcopy(dict(hls["Config"])),
             },
             "Optimization": _resolve_optimization(self._data.get("Optimization")),
