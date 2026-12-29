@@ -7,6 +7,7 @@ from ..planning.temporal import plan_temporal_chain
 from ..compatibility.legacy_design import _parameter_bindings, _predicted_interface, _rendering_contract
 from ..manifest import canonical_sha256
 from .calibration import WINDOW_COST_PROFILE, CONSTANT_MATRIX_COST_PROFILE
+from .search import SEARCH_POLICY
 from .replay import replay_design
 
 def resolve_model_design(generation, facts: GraphFacts, frontend_provenance, choices, parameter_payload, native, dense_facts, hls=None, recorded_design=None):
@@ -95,7 +96,7 @@ def resolve_model_design(generation, facts: GraphFacts, frontend_provenance, cho
                     resolver={"id": generation.chain_resolver.id, "version": generation.chain_resolver.version},
                     components={"stage_strategies": [entry.to_dict() for entry in generation.stage_strategies],
                                 "bridge_strategies": [{"id": entry.id, "version": entry.version} for entry in generation.bridge_strategies],
-                                "cost_policy": {"id": "aria-stream-search", "version": 2,
+                                "cost_policy": {**SEARCH_POLICY,
                                                 "calibration_profile": (CONSTANT_MATRIX_COST_PROFILE if any(
                                                     stage.arithmetic for stage in composed.stages) else WINDOW_COST_PROFILE).to_dict()}},
                     semantic_stages=[{"kind": "temporal-block", "operation_ids": [operation.id for operation in block.operations],
@@ -113,7 +114,8 @@ def resolve_model_design(generation, facts: GraphFacts, frontend_provenance, cho
                     bridges=[item.to_dict() for item in composed.bridges],
                     delegation={"hls4ml_version": "1.2.0", "policy": "native-latency-v1",
                                 "settings": {"Strategy": "Latency", "ReuseFactor": 1}},
-                    warnings=[{"code": "estimate.uncalibrated_native", "message": "Native stage estimates are analytical lower bounds; vendor measurements are required"}],
+                    warnings=[{"code": "estimate.uncalibrated_native", "message": "Native stage estimates are analytical lower bounds; vendor measurements are required"},
+                              *search.warnings],
                 )
                 resolved_design["rendering"]["native_operations"] = native
                 if recognition.chain.tail:

@@ -1,6 +1,7 @@
 """Closed, pure strategy capabilities over immutable semantic stage facts."""
 
 from dataclasses import dataclass, field, replace
+from itertools import product
 from math import prod
 from typing import Callable
 from .arithmetic import ConstantArithmetic
@@ -92,12 +93,11 @@ def _temporal(request, strategy, version):
     base = Candidate(strategy, version, tuple(operation.id for operation in block.operations), source, target,
                                 Cost(context.input_cycles if specialized else lower_bound, multipliers, lower_bound), specialized,
                                 "analytical" if specialized else "uncalibrated-native", schedule)
-    variants = tuple(replace(base, arithmetic=arithmetic,
-                            cost=Cost(context.input_cycles + 5, multipliers, context.input_cycles + 5),
-                            confidence="calibrated" if context.temporal_packing == 8 and CONSTANT_MATRIX_COST_PROFILE.covers(
-                                block, arithmetic, context.part, context.clock_period) else "uncalibrated")
-                     for arithmetic in context.arithmetic_for(convolution.id)
-                     if strategy == "phara")
+    variants = []
+    for arithmetic in context.arithmetic_for(convolution.id) if strategy == "phara" else ():
+        confidence, outside = CONSTANT_MATRIX_COST_PROFILE.assess(block, context.part, context.clock_period, arithmetic=arithmetic)
+        variants.append(replace(base, arithmetic=arithmetic, confidence=confidence, outside=outside,
+                                cost=Cost(context.input_cycles + 5, multipliers, context.input_cycles + 5)))
     return Capability((base, *variants))
 
 
@@ -119,7 +119,8 @@ def _scheduled(request, strategy, version):
     candidates = []
     findings = []
     for implementation in window_schedules(block):
-        calibrated = WINDOW_COST_PROFILE.covers(block, implementation, request.context.part, request.context.clock_period)
+        confidence, outside = WINDOW_COST_PROFILE.assess(
+            block, request.context.part, request.context.clock_period, schedule=implementation)
         pooled = block.output
         source = StreamContract(block.input.id, block.input.shape, block.input.numeric_type,
                                 implementation.positions * implementation.channels)
@@ -133,9 +134,9 @@ def _scheduled(request, strategy, version):
         candidates.append(Candidate(
             strategy, version,
             tuple(operation.id for operation in block.operations), source, target,
-            Cost(WINDOW_COST_PROFILE.window_cycles(implementation) if calibrated else implementation.input_words,
+            Cost(implementation.input_words if confidence == "uncalibrated" else WINDOW_COST_PROFILE.window_cycles(implementation),
                  implementation.products, implementation.input_words),
-            True, "calibrated" if calibrated else "uncalibrated", schedule, implementation,
+            True, confidence, schedule, implementation, outside=outside,
         ))
     return Capability(tuple(candidates), tuple(findings))
 
@@ -203,17 +204,18 @@ def _affine(request, strategy, version):
     capability = _scheduled(request, strategy, version)
     if not capability.candidates:
         return capability
-    return Capability(tuple(replace(
-        candidate, arithmetic=arithmetic, arithmetic_schedule=schedule,
-        cost=Cost(CONSTANT_MATRIX_COST_PROFILE.cycles(arithmetic, candidate.implementation, schedule.reuse_factor),
-                  candidate.cost.resource, candidate.cost.latency),
-        confidence="calibrated" if schedule.reuse_factor in (1, 2) and CONSTANT_MATRIX_COST_PROFILE.covers(
-            request.semantic, arithmetic, request.context.part, request.context.clock_period,
-            candidate.implementation) else "uncalibrated")
-        for candidate in capability.candidates
-        for arithmetic in request.context.arithmetic_for(request.semantic.convolution.id)
-        for schedule in arithmetic_schedules(candidate.implementation.positions)), capability.findings)
-
+    candidates = []
+    choices = request.context.arithmetic_for(request.semantic.convolution.id)
+    for candidate, arithmetic in product(capability.candidates, choices):
+        for schedule in arithmetic_schedules(candidate.implementation.positions):
+            confidence, outside = CONSTANT_MATRIX_COST_PROFILE.assess(
+                request.semantic, request.context.part, request.context.clock_period,
+                schedule=candidate.implementation, arithmetic=arithmetic, reuse=schedule.reuse_factor)
+            candidates.append(replace(
+                candidate, arithmetic=arithmetic, arithmetic_schedule=schedule, confidence=confidence, outside=outside,
+                cost=Cost(CONSTANT_MATRIX_COST_PROFILE.cycles(arithmetic, candidate.implementation, schedule.reuse_factor),
+                          candidate.cost.resource, candidate.cost.latency)))
+    return Capability(tuple(candidates), capability.findings)
 
 
 TEMPORAL_STRATEGIES = (

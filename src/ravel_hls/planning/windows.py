@@ -39,6 +39,11 @@ class WindowSchedule:
         }
 
 
+def position_choices(width: int) -> tuple[int, ...]:
+    """Numbers of width positions one stream word can carry."""
+    return tuple(positions for positions in range(1, min(width, 4) + 1) if width % positions == 0)
+
+
 def window_schedules(block: TemporalBlock) -> tuple[WindowSchedule, ...]:
     """Only admit the geometry implemented by the registered window lowering."""
     conv = block.convolution.attribute
@@ -58,8 +63,7 @@ def window_schedules(block: TemporalBlock) -> tuple[WindowSchedule, ...]:
         WindowSchedule(conv("in_height"), width, conv("n_chan"), conv("n_filt"),
                        conv("filt_height"), conv("stride_height"), conv("out_height"),
                        block.pool_rows, block.output_rows, positions)
-        for positions in range(1, min(width, 4) + 1)
-        if width % positions == 0
+        for positions in position_choices(width)
     )
 
 

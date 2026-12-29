@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -44,6 +45,8 @@ from .verification.equivalence import (
 from .verification.corpora import prepare_corpora
 from .verification.boundaries import capture_boundaries, compare_boundaries
 
+_LOGGER = logging.getLogger(__name__)
+
 
 def convert(
     model: Any,
@@ -82,9 +85,12 @@ def _convert_analyzed_model(
     if not analyzed.analysis.applicable:
         messages = [finding["message"] for finding in analyzed.analysis.findings]
         raise CompatibilityError("; ".join(messages), findings=analyzed.analysis.to_dict()["applicability"]["findings"])
+    report = analyzed.analysis.to_dict()
+    for warning in report.get("optimization_search", {}).get("warnings", ()):
+        _LOGGER.warning("%s", warning["message"])
     return _publish_analyzed_graph(
         graph=analyzed.graph,
-        analysis_report=analyzed.analysis.to_dict(),
+        analysis_report=report,
         parameter_payload=analyzed.parameter_payload,
         output_dir=output_dir,
         config=config,

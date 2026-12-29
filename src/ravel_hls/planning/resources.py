@@ -3,9 +3,11 @@
 from dataclasses import dataclass
 from math import prod, ceil
 
+from .calibration import device_of
 
-# Vitis HLS 2023.2 AvailableResources, KU5P ffvb676 -2-e. BRAM units are 18 Kib.
-DEVICE_CAPACITY = {"xcku5p-ffvb676-2-e": {"LUT": 216960, "FF": 433920, "DSP": 1824, "BRAM": 960}}
+
+# Vitis HLS 2023.2 AvailableResources by device. BRAM units are 18 Kib.
+DEVICE_CAPACITY = {"xcku5p": {"LUT": 216960, "FF": 433920, "DSP": 1824, "BRAM": 960}}
 RESOURCE_NAMES = ("LUT", "FF", "DSP", "BRAM")
 
 
@@ -29,7 +31,7 @@ class ResourceEstimate:
 def estimate_resources(plan, chain) -> ResourceEstimate:
     block_stages = plan.stages[:len(chain.blocks)]
     windows = tuple(s for s in block_stages if s.implementation)
-    if not windows or any(s.confidence not in {"calibrated", "analytical"} for s in plan.stages):
+    if not windows or not plan.predicted:
         return ResourceEstimate()
     first = chain.blocks[0].convolution
     first_products = prod(next(p.shape for p in first.parameters if p.role == "weight")) * chain.blocks[0].input.shape[1]
@@ -69,7 +71,7 @@ def estimate_resources(plan, chain) -> ResourceEstimate:
 
 
 def constraint_report(part, clock, limits):
-    capacity = DEVICE_CAPACITY.get(part, {})
+    capacity = DEVICE_CAPACITY.get(device_of(part), {})
     effective = {name: min(value, limits.get(name, value)) for name, value in capacity.items()}
     effective.update({name: value for name, value in limits.items() if name not in effective})
     return {"part": part, "clock_period_ns": clock, "resource_limits": effective,

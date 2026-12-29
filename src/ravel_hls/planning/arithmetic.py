@@ -71,7 +71,8 @@ def constant_arithmetic(block, parameters, native, *, paired=False, dsp_budgets=
     matrix = np.rint(np.asarray(weight.values) * (2.0 ** weight_fraction)).astype(np.int64)
     matrix = matrix.reshape(-1, conv.attribute("n_filt")) * (1 << shift)
     # Bound graph construction independently of the search's candidate count.
-    if matrix.size > 2048:
+    # Its work follows the weights that are used; zeros add no node.
+    if np.count_nonzero(matrix) > 2048:
         return ()
     arguments = dict(weight_codes=tuple(tuple(int(v) for v in row) for row in matrix),
                      aligned_bias_codes=tuple(int(v) for v in bias_scaled.flat),

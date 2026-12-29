@@ -202,17 +202,17 @@ def test_new_block_forms_use_shared_arithmetic_inside_calibrated_coverage_only()
     assert uncovered["optimization_search"]["selection_reason"] == "retain-incumbent-without-calibrated-coverage"
 
 
-@pytest.mark.parametrize("input_bits, stage", [(12, "aria-affine-window"), (13, "hls4ml-temporal-block")])
-def test_shared_arithmetic_coverage_ends_at_the_measured_input_width(input_bits, stage):
+@pytest.mark.parametrize("input_bits, confidence", [(12, "calibrated"), (13, "extrapolated")])
+def test_shared_arithmetic_is_calibrated_up_to_the_measured_input_width(input_bits, confidence):
     model = make_block_chain([conv(3, kernel=5, stride=3), conv(3, kernel=5, stride=2, relu=False, pool=False, diagonal=True),
                               conv(4, kernel=1, stride=1, input_bits=input_bits)], height=128, width=4)
 
     design = analyze(model, {"HLS": KU5P}).to_dict()["resolved_design"]
 
-    assert [stage_["strategy"]["id"] for stage_ in design["stages"][1:3]] == [stage, stage]
-    pointwise = next(item for item in design["stages"] if item["operation_ids"][0] == "conv2d_2")
-    if pointwise.get("arithmetic"):
-        assert pointwise["arithmetic"]["input_numeric"]["width"] == input_bits
+    assert [stage["strategy"]["id"] for stage in design["stages"][1:3]] == ["aria-affine-window", "aria-affine-window"]
+    pointwise = design["stages"][2]
+    assert pointwise["arithmetic"]["input_numeric"]["width"] == input_bits
+    assert pointwise["estimate"]["confidence"] == confidence
 
 
 def test_refresh_preserves_the_plan_and_rebuilds_the_arithmetic_of_a_separable_project(tmp_path):

@@ -207,7 +207,7 @@ def test_unattainable_ii_target_retains_a_feasible_plan_and_reports_the_shortfal
 
 def test_analysis_exposes_proven_constant_arithmetic_choices_for_both_convolutions():
     report = analyze(make_temporal_model(height=256, width=4, filters=3, kernel=5, stride=3), {
-        "HLS": {"Part": "xcku5p-ffvb676-2-e", "ClockPeriod": 4},
+        "HLS": {},
         "Optimization": {"TemporalPacking": 8, "DenseParallelism": 4},
     }).to_dict()
     choices = [arithmetic for candidate in report["optimization_search"]["candidates"]

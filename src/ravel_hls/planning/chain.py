@@ -8,6 +8,7 @@ from ..domain.graph import NumericType
 from ..domain.temporal import Finding
 from .bridges import Bridge, BridgeStrategy, LOSSLESS_BRIDGES
 from .arithmetic import ConstantArithmetic
+from .calibration import OutsideFact
 from .schedules import TokenSchedule
 from .windows import ArithmeticSchedule, DenseSchedule, WindowSchedule
 
@@ -52,6 +53,10 @@ class Cost:
                     self.latency + following.latency)
 
 
+# Confidence levels whose estimate is a prediction; the others are bounds or guesses.
+PREDICTED_CONFIDENCE = frozenset({"analytical", "calibrated", "extrapolated"})
+
+
 @dataclass(frozen=True)
 class Candidate:
     id: str
@@ -67,6 +72,11 @@ class Candidate:
     arithmetic: ConstantArithmetic | None = None
     arithmetic_schedule: ArithmeticSchedule | None = None
     dense: DenseSchedule | None = None
+    outside: tuple[OutsideFact, ...] = ()
+
+    @property
+    def predicted(self) -> bool:
+        return self.confidence in PREDICTED_CONFIDENCE
 
     @property
     def identity(self) -> tuple[str, int, int, str, int]:
@@ -95,7 +105,8 @@ class Candidate:
                                           "dense-rom-packing-and-accumulator" if self.id in {"aria-dense-wide", "aria-dense-matrix"} else "selected-legacy-streaming-plan"),
                               "input_lanes": self.input.lanes, "output_lanes": self.output.lanes},
                 "estimate": {"cycles": self.cost.cycles, "resource_proxy": self.cost.resource,
-                             "latency": self.cost.latency, "status": "estimated", "confidence": self.confidence},
+                             "latency": self.cost.latency, "status": "estimated", "confidence": self.confidence,
+                             **({"outside_measured_range": [item.to_dict() for item in self.outside]} if self.outside else {})},
                 **({"schedule": self.schedule.to_dict()} if self.schedule else {}),
                 **({"implementation": {**self.implementation.to_dict(),
                                        **({"arithmetic_order": "proven-modular-affine-graph"} if self.arithmetic else {})}}
@@ -114,9 +125,16 @@ class ChainPlan:
         return any(stage.specialized for stage in self.stages)
 
     @property
+    def predicted(self) -> bool:
+        return all(stage.predicted for stage in self.stages)
+
+    @property
+    def extrapolated(self) -> bool:
+        return any(stage.confidence == "extrapolated" for stage in self.stages)
+
+    @property
     def conservative_cost(self) -> tuple[float, int, int]:
-        unknown = any(stage.confidence not in {"analytical", "calibrated"} for stage in self.stages)
-        return (float("inf") if unknown else self.cost.cycles, self.cost.resource, self.cost.latency)
+        return (self.cost.cycles if self.predicted else float("inf"), self.cost.resource, self.cost.latency)
 
     @property
     def identity(self) -> tuple[tuple[str, int, int, str, int], ...]:
