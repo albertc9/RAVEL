@@ -41,9 +41,14 @@ def resolve_model_design(generation, facts: GraphFacts, frontend_provenance, cho
                         model_facts,
                         parameter_payload,
                         dsp_product_budget=PHARA_HYBRID_DSP_PRODUCT_BUDGET,
+                        accumulator_numeric=native["conv2d_0"]["accumulator_numeric"],
                     )
                     if plan["phara"]["realization"] == "hybrid"
-                    else analyze_direct_parameters(model_facts, parameter_payload)
+                    else analyze_direct_parameters(
+                        model_facts,
+                        parameter_payload,
+                        accumulator_numeric=native["conv2d_0"]["accumulator_numeric"],
+                    )
                 )
             resolved_design = generation.resolver.resolve(
                 model_facts=model_facts,

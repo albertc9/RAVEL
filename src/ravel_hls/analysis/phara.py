@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 
 from ..domain import ParameterPayload
+from ..exceptions import CompatibilityError
 
 
 PHARA_HYBRID_DSP_PRODUCT_BUDGET = 16
@@ -428,12 +429,15 @@ def analyze_direct_supertile(
 
 
 def analyze_direct_parameters(
-    model_facts: Mapping[str, Any], parameter_payload: ParameterPayload
+    model_facts: Mapping[str, Any],
+    parameter_payload: ParameterPayload,
+    *,
+    accumulator_numeric: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Analyze the selected direct realization from extracted model parameters."""
 
-    weight_codes, bias_codes, convolution_stride, modulus = (
-        _parameter_supertile_inputs(model_facts, parameter_payload)
+    weight_codes, bias_codes, convolution_stride, modulus, lowering = (
+        _parameter_supertile_inputs(model_facts, parameter_payload, accumulator_numeric)
     )
     analysis = analyze_direct_supertile(
         weight_codes=weight_codes,
@@ -455,12 +459,15 @@ def analyze_direct_parameters(
 
 
 def analyze_da_parameters(
-    model_facts: Mapping[str, Any], parameter_payload: ParameterPayload
+    model_facts: Mapping[str, Any],
+    parameter_payload: ParameterPayload,
+    *,
+    accumulator_numeric: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Analyze and serialize the coefficient-specific PHARA DA graph."""
 
-    weight_codes, bias_codes, convolution_stride, modulus = (
-        _parameter_supertile_inputs(model_facts, parameter_payload)
+    weight_codes, bias_codes, convolution_stride, modulus, lowering = (
+        _parameter_supertile_inputs(model_facts, parameter_payload, accumulator_numeric)
     )
     analysis = analyze_da_supertile(
         weight_codes=weight_codes,
@@ -479,6 +486,7 @@ def analyze_da_parameters(
         },
         "graph_summary": dict(analysis.summary),
         "graph": _graph_to_dict(analysis.graph),
+        **lowering,
     }
 
 
@@ -487,11 +495,12 @@ def analyze_hybrid_parameters(
     parameter_payload: ParameterPayload,
     *,
     dsp_product_budget: int,
+    accumulator_numeric: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Analyze and serialize a DSP-bounded PHARA affine graph."""
 
-    weight_codes, bias_codes, convolution_stride, modulus = (
-        _parameter_supertile_inputs(model_facts, parameter_payload)
+    weight_codes, bias_codes, convolution_stride, modulus, lowering = (
+        _parameter_supertile_inputs(model_facts, parameter_payload, accumulator_numeric)
     )
     analysis = analyze_hybrid_supertile(
         weight_codes=weight_codes,
@@ -511,39 +520,77 @@ def analyze_hybrid_parameters(
         },
         "graph_summary": dict(analysis.summary),
         "graph": _graph_to_dict(analysis.graph),
+        **lowering,
     }
 
 
+def graph_lowering(
+    input_numeric: Mapping[str, Any],
+    accumulator_numeric: Mapping[str, Any],
+    output_numeric: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return what the lowering of a fused graph must add to the plain form.
+
+    The plain form reads signed input codes and writes accumulator codes
+    straight into the convolution output.
+    """
+    needs = {
+        "unsigned_input": not input_numeric["signed"],
+        "output_cast": dict(accumulator_numeric) != dict(output_numeric),
+    }
+    required = {name: True for name, needed in needs.items() if needed}
+    return {"lowering": required} if required else {}
+
+
 def _parameter_supertile_inputs(
-    model_facts: Mapping[str, Any], parameter_payload: ParameterPayload
-) -> tuple[tuple[tuple[int, ...], ...], tuple[int, ...], int, int]:
+    model_facts: Mapping[str, Any],
+    parameter_payload: ParameterPayload,
+    accumulator_numeric: Mapping[str, Any] | None,
+) -> tuple[tuple[tuple[int, ...], ...], tuple[int, ...], int, int, dict[str, Any]]:
+    """Return the first convolution in the integer codes of its accumulator."""
     operations = {
         operation["id"]: operation for operation in model_facts["operations"]
+    }
+    tensors = {
+        tensor["id"]: tensor
+        for operation in model_facts["operations"]
+        for tensor in operation["outputs"]
     }
     convolution = operations["conv2d_0"]
     parameters = parameter_payload.by_id()
     weight = parameters["conv2d_0:weight"]
     bias = parameters["conv2d_0:bias"]
-    accumulator_type = convolution["outputs"][0]["numeric_type"]
-    accumulator_fractional = (
-        accumulator_type["width"] - accumulator_type["integer"]
-    )
-    weight_fractional = weight.numeric_type["width"] - weight.numeric_type["integer"]
+    input_numeric = tensors[convolution["inputs"][0]]["numeric_type"]
+    output_numeric = convolution["outputs"][0]["numeric_type"]
+    accumulator = accumulator_numeric or output_numeric
+
+    def fraction(numeric: Mapping[str, Any]) -> int:
+        return numeric["width"] - numeric["integer"]
+
+    shift = fraction(accumulator) - fraction(input_numeric) - fraction(weight.numeric_type)
+    aligned_bias = np.asarray(bias.values) * (2.0 ** fraction(accumulator))
+    if (
+        shift < 0
+        or accumulator["saturation"] not in (None, "WRAP")
+        or not np.all(aligned_bias == np.rint(aligned_bias))
+    ):
+        message = "PHARA requires a wrapping accumulator that holds every product and bias exactly"
+        raise CompatibilityError(message, findings=[{
+            "code": "strategy.numeric.accumulator", "severity": "error",
+            "operation_id": "conv2d_0", "message": message}])
     weight_codes = np.rint(
-        np.asarray(weight.values) * (2**weight_fractional)
-    ).astype(np.int64)
+        np.asarray(weight.values) * (2.0 ** fraction(weight.numeric_type))
+    ).astype(np.int64) * (1 << shift)
     weight_codes = weight_codes.reshape(
         convolution["attributes"]["filt_height"],
         convolution["attributes"]["n_filt"],
     )
-    bias_codes = np.rint(
-        np.asarray(bias.values) * (2**accumulator_fractional)
-    ).astype(np.int64)
     return (
         tuple(tuple(int(value) for value in row) for row in weight_codes),
-        tuple(int(value) for value in bias_codes),
+        tuple(int(value) for value in np.rint(aligned_bias).astype(np.int64).reshape(-1)),
         convolution["attributes"]["stride_height"],
-        1 << accumulator_type["width"],
+        1 << accumulator["width"],
+        graph_lowering(input_numeric, accumulator, output_numeric),
     )
 
 

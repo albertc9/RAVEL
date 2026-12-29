@@ -343,7 +343,7 @@ void phara_affine_graph(
 ) {
     #pragma HLS INLINE
     typedef ap_int<{{ phara_affine.accumulator_width }}> accum_code_t;
-{% for input_id in phara_affine.input_ids %}    ap_int<input_value_T::width> {{ input_id }}_input_code;
+{% for input_id in phara_affine.input_ids %}    {{ phara_affine.input_code_type }}<input_value_T::width> {{ input_id }}_input_code;
     {{ input_id }}_input_code.range(input_value_T::width - 1, 0) =
         inputs[{{ loop.index0 }}].range(input_value_T::width - 1, 0);
     accum_code_t {{ input_id }} = {{ input_id }}_input_code;
@@ -390,10 +390,19 @@ ComputeAffinePooledWidth:
             graph_inputs[row] =
                 row_buffer[(supertile_start + row) % BUFFER_ROWS][column];
         }
+{% if phara_affine.output_cast %}        typename CONV_CONFIG_T::accum_t accumulators[{{ phara_affine.output_ids | length }}];
+        #pragma HLS ARRAY_PARTITION variable=accumulators complete
         phara_affine_graph<
             typename data_T::value_type,
+            typename CONV_CONFIG_T::accum_t>(graph_inputs, accumulators);
+        for (unsigned output_index = 0; output_index < {{ phara_affine.output_ids | length }}; output_index++) {
+            #pragma HLS UNROLL
+            graph_outputs[output_index] = accumulators[output_index];
+        }
+{% else %}        phara_affine_graph<
+            typename data_T::value_type,
             typename conv_T::value_type>(graph_inputs, graph_outputs);
-        for (unsigned filter = 0;
+{% endif %}        for (unsigned filter = 0;
              filter < CONV_CONFIG_T::n_filt;
              filter++) {
             #pragma HLS UNROLL

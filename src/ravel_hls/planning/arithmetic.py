@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..analysis.phara import AffineGraph, AffineProof, analyze_constant_matrix
+from ..analysis.phara import AffineGraph, AffineProof, analyze_constant_matrix, graph_lowering
 from ..domain.graph import NumericType
 
 
@@ -20,6 +20,7 @@ class ConstantArithmetic:
     accumulator_numeric: NumericType
     paired: bool
     dsp_product_budget: int
+    lowering: tuple[str, ...] = ()
 
     def count(self, name: str) -> int:
         return next((value for key, value in self.summary if key == name), 0)
@@ -34,7 +35,8 @@ class ConstantArithmetic:
                 "proof": {"status": self.proof.status, "identity": self.proof.identity, "modulus": self.proof.modulus},
                 "graph_summary": dict(self.summary), "dsp_product_budget": self.dsp_product_budget,
                 "operation_id": self.operation_id, "input_numeric": self.input_numeric.to_dict(),
-                "accumulator_numeric": self.accumulator_numeric.to_dict(), "paired": self.paired}
+                "accumulator_numeric": self.accumulator_numeric.to_dict(), "paired": self.paired,
+                **({"lowering": {name: True for name in self.lowering}} if self.lowering else {})}
 
 
 def constant_arithmetic(block, parameters, native, *, paired=False, dsp_budgets=(0, 16)):
@@ -52,14 +54,10 @@ def constant_arithmetic(block, parameters, native, *, paired=False, dsp_budgets=
         return ()
     if accumulator["saturation"] not in (None, "WRAP") or accumulator["saturation_bits"]:
         return ()
-    if paired and accumulator != conv.outputs[0].numeric_type.to_dict():
-        return ()
     payload = parameters.by_id()
     weight, bias = payload[f"{conv.id}:weight"], payload[f"{conv.id}:bias"]
     source = block.input.numeric_type
     if source.kind != "fixed" or weight.numeric_type["kind"] != "fixed":
-        return ()
-    if paired and not source.signed:
         return ()
     acc_fraction = accumulator["width"] - accumulator["integer"]
     weight_fraction = weight.numeric_type["width"] - weight.numeric_type["integer"]
@@ -80,6 +78,9 @@ def constant_arithmetic(block, parameters, native, *, paired=False, dsp_budgets=
                      modulus=1 << accumulator["width"],
                      row_offset=conv.attribute("stride_height") * conv.attribute("n_chan") if paired else 0,
                      output_rows=2 if paired else 1)
+    # The fused first stage lowers its own casts; later stages always cast.
+    lowering = tuple(graph_lowering(source.to_dict(), accumulator, conv.outputs[0].numeric_type.to_dict())
+                     .get("lowering", ())) if paired else ()
     choices = []
     seen = set()
     for budget in dsp_budgets:
@@ -87,6 +88,6 @@ def constant_arithmetic(block, parameters, native, *, paired=False, dsp_budgets=
         if realization.proof.status == "proven" and realization.proof.graph_sha256 not in seen:
             choices.append(ConstantArithmetic(realization.graph, realization.proof,
                                               tuple(sorted(realization.summary.items())), conv.id, source,
-                                              NumericType(**accumulator), paired, budget))
+                                              NumericType(**accumulator), paired, budget, lowering))
             seen.add(realization.proof.graph_sha256)
     return tuple(choices)

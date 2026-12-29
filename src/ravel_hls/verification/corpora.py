@@ -11,6 +11,10 @@ from ..exceptions import ConfigurationError
 from .equivalence import prepare_stimuli, _numeric_contract_codes
 
 
+# How the input type of the core rounds a value given in units of its last bit.
+_ROUNDING = {"RND": lambda values: np.floor(values + 0.5), "RND_CONV": np.rint, "TRN": np.floor}
+
+
 @dataclass(frozen=True)
 class Corpus:
     name: str
@@ -75,7 +79,9 @@ def prepare_corpora(config: Mapping[str, Any], supplied: Any, facts: Mapping[str
         inputs, supplied_record = prepare_stimuli(config, supplied, tensor)
         if not np.all(np.isfinite(inputs)):
             raise ConfigurationError("verification_inputs must contain finite numeric values")
-        rounded = np.floor(inputs.astype(np.float64) * scale + 0.5)
+        if numeric["rounding"] not in _ROUNDING:
+            raise ConfigurationError("Unsupported input quantization contract for verification")
+        rounded = _ROUNDING[numeric["rounding"]](inputs.astype(np.float64) * scale)
         if numeric["saturation"] in {"SAT", "SAT_SYM"}:
             rounded = np.clip(rounded, lower, limit)
         elif numeric["saturation"] == "WRAP":

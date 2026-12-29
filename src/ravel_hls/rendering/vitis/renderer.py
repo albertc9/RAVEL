@@ -171,7 +171,10 @@ def _phara_affine_context(realization: Mapping[str, Any]) -> dict[str, Any]:
             *(node["id"] for node in graph["nodes"]),
         )
     }
+    lowering = realization.get("lowering", {})
     return {
+        "input_code_type": "ap_uint" if lowering.get("unsigned_input") else "ap_int",
+        "output_cast": bool(lowering.get("output_cast")),
         "accumulator_width": int(graph["modulus"]).bit_length() - 1,
         "input_ids": [identifiers[identifier] for identifier in graph["input_ids"]],
         "nodes": [
