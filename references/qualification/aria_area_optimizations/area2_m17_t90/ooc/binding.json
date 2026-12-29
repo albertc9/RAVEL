@@ -1,0 +1,8 @@
+{
+  "manifest_sha256": "c03c97fb3aefadb21605068b33fe6a5efe85a273c0409f2d8ccfbff4cd74ed66",
+  "source_closure_sha256": "4760752eeadfcbe7d78917002e31732a79104089e9b977042b3d29cdd82e143b",
+  "top": "area2_m17_t90",
+  "part": "xcku5p-ffvb676-2-e",
+  "clock_period_ns": 5.0,
+  "tool_version": "2023.2"
+}

@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from math import prod, ceil
 
-from ..analysis.dense_products import SHORT_INPUT_BITS
 from .calibration import device_of
 
 
@@ -23,14 +22,12 @@ def dense_luts(schedule) -> int:
     """LUT around the products of a sequential Dense matrix stage.
 
     The forms with exact ranges add, for every output of a step, one field per
-    group of summed input values; the function that keeps short inputs in their
-    multipliers also holds its result. A product in logic takes one LUT per
+    group of summed input values. A product in logic takes one LUT per
     partial-product bit and its share of the adder tree.
     """
     form = schedule.products_form
     if schedule.form == "packed":
-        held = 3 if form.values.bits <= SHORT_INPUT_BITS else 0
-        return schedule.products // form.summed_lanes * (form.field_bits + 2 + held)
+        return schedule.products // form.summed_lanes * (form.field_bits + 2)
     if schedule.form == "logic":
         return schedule.products * (form.values.bits * form.weight_bits + 2)
     return 32 * schedule.products
