@@ -10,22 +10,27 @@ from .calibration import device_of
 DEVICE_CAPACITY = {"xcku5p": {"LUT": 216960, "FF": 433920, "DSP": 1824, "BRAM": 960}}
 RESOURCE_NAMES = ("LUT", "FF", "DSP", "BRAM")
 
-# Largest sum of operand widths for which multipliers in logic were measured.
-# There is no measurement yet, so Dense multipliers stay in DSP.
-MEASURED_LOGIC_MULTIPLIER_BITS = 0
+# Largest exact input and weight widths, added, of a routed Dense with products in logic.
+MEASURED_LOGIC_PRODUCT_BITS = 6
 
 
-def logic_multiplier_luts(products, multipliers, input_bits, weight_bits, part) -> int:
-    """LUT for `products` multipliers in logic, or 0 when `multipliers` DSP are the better choice.
+def logic_is_measured(products) -> bool:
+    return products.values.bits + products.weight_bits <= MEASURED_LOGIC_PRODUCT_BITS
 
-    The form that takes the smaller share of the device is used. One LUT per
-    partial-product bit is a structural estimate.
+
+def dense_luts(schedule) -> int:
+    """LUT around the products of a sequential Dense matrix stage.
+
+    The forms with exact ranges add, for every output of a step, one field per
+    group of summed input values. A product in logic takes one LUT per
+    partial-product bit and its share of the adder tree.
     """
-    capacity = DEVICE_CAPACITY.get(device_of(part))
-    if capacity is None or input_bits + weight_bits > MEASURED_LOGIC_MULTIPLIER_BITS:
-        return 0
-    luts = products * input_bits * weight_bits
-    return luts if luts * capacity["DSP"] < multipliers * capacity["LUT"] else 0
+    form = schedule.products_form
+    if schedule.form == "packed":
+        return schedule.products // form.summed_lanes * (form.field_bits + 2)
+    if schedule.form == "logic":
+        return schedule.products * (form.values.bits * form.weight_bits + 2)
+    return 32 * schedule.products
 
 
 @dataclass(frozen=True)
@@ -56,7 +61,7 @@ def estimate_resources(plan, chain) -> ResourceEstimate:
     dense_lanes = dense_stage.cost.resource
     matrix = dense_stage.dense.products if dense_stage.dense else 0
     matrix_multipliers = dense_stage.dense.multipliers if dense_stage.dense else 0
-    logic_luts = dense_stage.dense.logic_luts if dense_stage.dense else 0
+    matrix_luts = dense_luts(dense_stage.dense) if dense_stage.dense else 0
     history_bits = sum(s.implementation.kernel_rows * s.implementation.width * s.implementation.channels
                        * s.input.numeric.width for s in windows)
     window_products = sum(s.implementation.products for s in windows)
@@ -76,14 +81,14 @@ def estimate_resources(plan, chain) -> ResourceEstimate:
                 lut += 96 * products
                 ff += 32 * products
                 dsp += products
-        return ResourceEstimate(lut + 32 * matrix + logic_luts, ff + 32 * matrix, dsp + matrix_multipliers,
+        return ResourceEstimate(lut + matrix_luts, ff + 32 * matrix, dsp + matrix_multipliers,
                                 24 + ceil(dense_lanes / 12), "constant-matrix-structural-envelope-v1")
     # Deliberately reserve independent envelopes: no LUT/DSP interchange is used
     # to waive a limit. Native constant folding may consume considerably less.
     return ResourceEstimate(
-        8000 + 80 * window_products + 96 * first_products + 32 * dense_lanes + logic_luts,
+        8000 + 80 * window_products + 96 * first_products + (matrix_luts or 32 * dense_lanes),
         4000 + 32 * window_products + history_bits + 16 * first_products,
-        window_products + first_products + (0 if logic_luts else dense_lanes),
+        window_products + first_products + (matrix_multipliers if matrix else dense_lanes),
         24 + ceil(window_products / 12),
     )
 

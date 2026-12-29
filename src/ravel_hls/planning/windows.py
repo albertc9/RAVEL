@@ -2,6 +2,9 @@
 
 from dataclasses import asdict, dataclass
 
+from ..analysis.dense_products import LogicProducts, PackedProducts
+from ..analysis.ranges import monotonic_cast, pooled_values
+from ..domain.graph import NumericType
 from ..domain.temporal import TemporalBlock
 
 
@@ -37,6 +40,36 @@ class WindowSchedule:
             "target_loop_ii": 1,
             "drains_complete_frame": True,
         }
+
+
+@dataclass(frozen=True)
+class FinishedValues:
+    """Operations whose result a convolution writes itself, in the order they apply."""
+
+    operations: tuple[str, ...]
+
+    def to_dict(self) -> dict:
+        return {"id": "finished-convolution-values", "version": 1, "operations": list(self.operations)}
+
+
+def finished_values(block: TemporalBlock, native) -> FinishedValues | None:
+    """What a convolution can finish before its stream.
+
+    A ReLU acts on each value. A maximum pool compares values in its
+    accumulator type and casts the largest; when that cast keeps the order of
+    every value that can arrive, it can come first.
+    """
+    if block.activation is None or not native:
+        return None
+    if block.pooling is None:
+        return FinishedValues((block.activation.id,))
+    accumulator = native[block.pooling.id].get("accumulator_numeric")
+    if accumulator is not None:
+        accumulator = NumericType(**accumulator)
+        compared = pooled_values(block, accumulator)
+        if compared and monotonic_cast(accumulator, compared, block.output.numeric_type):
+            return FinishedValues((block.activation.id, block.pooling.id))
+    return FinishedValues((block.activation.id,))
 
 
 def position_choices(width: int) -> tuple[int, ...]:
@@ -76,10 +109,10 @@ class DenseSchedule:
     mac_lanes: int
     output_lanes: int
     # Field width when two outputs of a step share one multiplier per input
-    # value; zero keeps one multiplier per product.
+    # value and nothing is known beyond the types.
     shared_field: int = 0
-    # Estimated LUT when the products are formed in logic; zero uses DSP.
-    logic_luts: int = 0
+    # The form of the products when their exact ranges are known.
+    products_form: PackedProducts | LogicProducts | None = None
 
     @property
     def steps(self) -> int:
@@ -90,20 +123,27 @@ class DenseSchedule:
         return self.mac_lanes * self.output_lanes
 
     @property
+    def form(self) -> str:
+        return ("logic" if isinstance(self.products_form, LogicProducts) else
+                "packed" if self.products_form else "shared" if self.shared_field else "plain")
+
+    @property
     def multipliers(self) -> int:
         """Hardware multipliers of the device, not products."""
-        if self.logic_luts:
+        if self.form == "logic":
             return 0
+        if self.form == "packed":
+            return self.products_form.multipliers(self.mac_lanes, self.output_lanes)
         return self.products // 2 if self.shared_field else self.products
 
     def to_dict(self) -> dict:
+        recorded = {"packed": "packing", "logic": "logic"}.get(self.form)
         return {"id": "matrix-sequential", "version": 1, "inputs": self.inputs, "outputs": self.outputs,
                 "mac_lanes": self.mac_lanes, "output_lanes": self.output_lanes,
                 "steps": self.steps, "products": self.products, "multipliers": self.multipliers,
                 **({"packing": {"id": "shared-input-multiplier", "version": 1, "products_per_multiplier": 2,
-                                "field_bits": self.shared_field}} if self.shared_field else {}),
-                **({"logic": {"id": "logic-multiplier", "version": 1,
-                              "estimated_luts": self.logic_luts}} if self.logic_luts else {}),
+                                "field_bits": self.shared_field}} if self.form == "shared" else {}),
+                **({recorded: self.products_form.to_dict()} if recorded else {}),
                 "accumulation": "ordered", "target_loop_ii": 1}
 
 
@@ -137,6 +177,34 @@ class ArithmeticSchedule:
                 "extra_phases": "complete-convolution-windows-only"}
 
 
-def arithmetic_schedules(positions):
-    return tuple(ArithmeticSchedule(positions, engines) for engines in range(positions, 0, -1)
-                 if positions % engines == 0)
+@dataclass(frozen=True)
+class InterleavedSchedule:
+    """Finish each window during the rows a strided convolution only reads.
+
+    The first phase of a window reads the row that completes it; each later
+    phase reads the kept history one row later.
+    """
+
+    position_lanes: int
+    engines: int
+    # Rows without input after the last one, for the phases the input leaves no row for.
+    closing_rows: int
+
+    @property
+    def reuse_factor(self):
+        return self.position_lanes // self.engines
+
+    def to_dict(self):
+        return {"id": "interleaved-position-engines", "version": 1,
+                "position_lanes": self.position_lanes, "engines": self.engines,
+                "reuse_factor": self.reuse_factor, "phase_loop_ii": 1, "closing_rows": self.closing_rows}
+
+
+def arithmetic_schedules(window: WindowSchedule):
+    """Full engines, engines reused in extra cycles, and engines reused in the idle rows of a stride."""
+    positions = window.positions
+    divisors = [engines for engines in range(positions, 0, -1) if positions % engines == 0]
+    following = window.input_rows - ((window.convolution_rows - 1) * window.stride_rows + window.kernel_rows)
+    return (*(ArithmeticSchedule(positions, engines) for engines in divisors),
+            *(InterleavedSchedule(positions, engines, max(0, positions // engines - 1 - following))
+              for engines in divisors if 1 < positions // engines <= window.stride_rows))

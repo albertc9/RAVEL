@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..analysis.dense_products import DenseOperands, weight_codes
 from ..analysis.phara import CURRENT_SHARING, AffineGraph, AffineProof, SharingPolicy, analyze_constant_matrix, graph_lowering
+from ..analysis.ranges import block_output_range
 from ..domain.graph import NumericType
 
 
@@ -88,3 +90,27 @@ def constant_arithmetic(block, parameters, native, *, paired=False, sharing=CURR
         return ()
     return (ConstantArithmetic(realization.graph, realization.proof, tuple(sorted(realization.summary.items())),
                                conv.id, source, NumericType(**accumulator), paired, sharing, lowering),)
+
+
+def dense_operands(chain, parameters, native):
+    """The exact operands of the Dense after the layout view, or None.
+
+    The products must be added modulo the accumulator width without losing a
+    bit, as for a constant matrix. Then the order and the grouping of the
+    additions are free.
+    """
+    if parameters is None or not native:
+        return None
+    head, source = chain.head, chain.layout.output.numeric_type
+    accumulator = native[head.id].get("accumulator_numeric")
+    weight = parameters.by_id()[f"{head.id}:weight"]
+    if not accumulator or {accumulator["kind"], source.kind, weight.numeric_type["kind"]} != {"fixed"}:
+        return None
+    fraction = lambda numeric: numeric["width"] - numeric["integer"]
+    shift = fraction(accumulator) - fraction(source.to_dict()) - fraction(weight.numeric_type)
+    if shift < 0 or accumulator["saturation"] not in (None, "WRAP") or accumulator["saturation_bits"]:
+        return None
+    pool = chain.blocks[-1].pooling
+    compared = native[pool.id].get("accumulator_numeric") if pool else None
+    return DenseOperands(weight_codes(weight, head.attribute("n_in"), head.attribute("n_out")),
+                         block_output_range(chain.blocks[-1], NumericType(**compared) if compared else None), shift)

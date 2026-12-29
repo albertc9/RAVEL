@@ -1,5 +1,6 @@
 import re
 
+import numpy as np
 import pytest
 
 from ravel_hls import analyze, convert
@@ -39,22 +40,39 @@ def test_a_hidden_dense_project_converts_bit_exactly_through_every_boundary(tmp_
     assert {"dense_0:out0", "relu_2:out0"} <= observed
 
 
-def test_two_products_of_a_step_share_one_multiplier_where_the_device_ports_are_known(tmp_path):
-    dense = lambda design: next(stage["dense"] for stage in design["stages"] if stage["strategy"]["id"] == "aria-dense-matrix")
-    known = dense(analyze(hidden_chain(), {"HLS": KU5P}).to_dict()["resolved_design"])
-    unknown = dense(analyze(hidden_chain(), {"HLS": {}}).to_dict()["resolved_design"])
+def dense_stage(design):
+    return next(stage for stage in design["stages"] if stage["strategy"]["id"] == "aria-dense-matrix")
 
-    assert known["packing"]["products_per_multiplier"] == 2
-    assert known["products"] == known["mac_lanes"] * known["output_lanes"] == 2 * known["multipliers"]
+
+def test_the_outputs_of_a_step_share_multipliers_where_the_device_ports_are_known(tmp_path):
+    project = convert(hidden_chain(), tmp_path / "packed", {"HLS": KU5P, **VERIFIED})
+    known = dense_stage(project.manifest["resolved_design"])["dense"]
+    unknown = dense_stage(analyze(hidden_chain(), {"HLS": {}}).to_dict()["resolved_design"])["dense"]
+
+    assert known["packing"]["products_per_multiplier"] >= 2
+    assert known["packing"]["input_codes"][0] == 0  # the inputs follow a ReLU
+    assert known["products"] == known["mac_lanes"] * known["output_lanes"] >= 2 * known["multipliers"]
     assert "packing" not in unknown
     assert unknown["products"] == unknown["multipliers"] == unknown["mac_lanes"] * unknown["output_lanes"]
-
-    project = convert(hidden_chain(), tmp_path / "shared", {"HLS": KU5P, **VERIFIED})
-
-    assert dense(project.manifest["resolved_design"])["packing"] == known["packing"]
     assert project.manifest["verification"]["transformation_equivalence"] == "passed"
     assert project.manifest["verification"]["stage_boundaries"]["status"] == "passed"
-    assert "dense_matrix_shared_stream" in (project.path / "firmware/nnet_utils/ravel_dense.h").read_text()
+
+
+def test_a_multiplier_shared_by_the_types_alone_stays_when_the_parameters_are_refreshed(tmp_path, monkeypatch):
+    from ravel_hls import refresh
+
+    # A project recorded before the exact ranges were used.
+    with monkeypatch.context() as earlier:
+        earlier.setattr("ravel_hls.planning.temporal.dense_operands", lambda *_: None)
+        project = convert(hidden_chain(), tmp_path / "shared", {"HLS": KU5P, **VERIFIED})
+    recorded = dense_stage(project.manifest["resolved_design"])["dense"]
+    assert recorded["packing"]["id"] == "shared-input-multiplier"
+
+    renewed = refresh(project, hidden_chain())
+
+    assert dense_stage(renewed.manifest["resolved_design"])["dense"] == recorded
+    assert renewed.manifest["architecture_envelope_sha256"] == project.manifest["architecture_envelope_sha256"]
+    assert renewed.manifest["verification"]["stage_boundaries"]["status"] == "passed"
 
 
 def test_refresh_keeps_the_generation_and_the_recorded_dense_engine_of_a_real_aria180_project(tmp_path):
@@ -132,24 +150,14 @@ def narrow_chain():
     return dense_widths(1, 2)
 
 
-def dense_stage(design):
-    return next(stage for stage in design["stages"] if stage["strategy"]["id"] == "aria-dense-matrix")
+def test_narrow_products_use_logic_when_the_multipliers_are_limited(tmp_path):
+    limited = {"HLS": KU5P, "Optimization": {"ResourceLimits": {"DSP": 130}}, **VERIFIED}
 
+    project = convert(narrow_chain(), tmp_path / "logic", limited)
 
-def test_narrow_products_use_logic_where_they_take_the_smaller_share_of_the_device(tmp_path, monkeypatch):
-    from ravel_hls.planning import resources
-    # Selection needs measured widths; open them here to check the choice and the lowering.
-    monkeypatch.setattr(resources, "MEASURED_LOGIC_MULTIPLIER_BITS", 64)
-
-    wide = dense_stage(analyze(dense_widths(8, 6), {"HLS": KU5P}).to_dict()["resolved_design"])["dense"]
-    unknown_device = dense_stage(analyze(narrow_chain(), {"HLS": {}}).to_dict()["resolved_design"])["dense"]
-    project = convert(narrow_chain(), tmp_path / "logic", {"HLS": KU5P, **VERIFIED})
-
-    assert wide["multipliers"] > 0 and "logic" not in wide
-    assert unknown_device["multipliers"] > 0 and "logic" not in unknown_device
-    narrow = dense_stage(project.manifest["resolved_design"])["dense"]
-    assert narrow["multipliers"] == 0 and "packing" not in narrow
-    assert narrow["logic"]["estimated_luts"] == narrow["products"] * 4 * 3
+    dense = dense_stage(project.manifest["resolved_design"])["dense"]
+    assert dense["multipliers"] == 0 and "packing" not in dense
+    assert dense["logic"]["weight_bits"] <= 3 and dense["logic"]["input_codes"] == [0, 7]
     # Vendor reports are read by function name, so the binding has to name the generated function.
     binding = next(item for item in project.manifest["resolved_design"]["report_bindings"] if item["stage_id"] == "dense_0")
     header = (project.path / "firmware/nnet_utils/ravel_dense.h").read_text()
@@ -158,26 +166,44 @@ def test_narrow_products_use_logic_where_they_take_the_smaller_share_of_the_devi
     assert project.manifest["verification"]["stage_boundaries"]["status"] == "passed"
 
 
-def test_logic_multipliers_wait_for_measurements_of_their_widths():
-    dense = dense_stage(analyze(narrow_chain(), {"HLS": KU5P}).to_dict()["resolved_design"])["dense"]
-
-    assert dense["packing"]["products_per_multiplier"] == 2
-    assert "logic" not in dense
+def packed_project(model, path, **settings):
+    return convert(model, path, {"HLS": KU5P, "Optimization": {"TargetII": 40}, **settings})
 
 
-def test_a_recorded_logic_multiplier_stays_when_the_parameters_are_refreshed(tmp_path, monkeypatch):
+def hidden_kernel(model):
+    return next(layer.kernel for layer in model.layers if layer.name == "hidden_0")
+
+
+def test_a_recorded_packing_accepts_refreshed_weights_inside_its_ranges(tmp_path):
     from ravel_hls import refresh
-    from ravel_hls.planning import resources
 
     model = narrow_chain()
-    with monkeypatch.context() as measured:
-        measured.setattr(resources, "MEASURED_LOGIC_MULTIPLIER_BITS", 64)
-        project = convert(model, tmp_path / "logic_refresh", {"HLS": KU5P, **VERIFIED})
-    kernel = next(layer.kernel for layer in model.layers if layer.name == "hidden_0")
-    kernel.assign(-kernel.numpy())
+    kernel = hidden_kernel(model)
+    kernel.assign((np.random.default_rng(7).integers(-3, 4, size=kernel.shape) / 4).astype("float32"))
+    project = packed_project(model, tmp_path / "packed_refresh", **VERIFIED)
+    assert dense_stage(project.manifest["resolved_design"])["dense"]["packing"]["id"] == "exact-range-fields"
+    # Moving whole input groups keeps the values that meet in one multiplier.
+    kernel.assign(np.roll(kernel.numpy(), 16, axis=0))
 
     renewed = refresh(project, model)
 
     assert dense_stage(renewed.manifest["resolved_design"]) == dense_stage(project.manifest["resolved_design"])
-    assert dense_stage(renewed.manifest["resolved_design"])["dense"]["multipliers"] == 0
     assert renewed.manifest["verification"]["stage_boundaries"]["status"] == "passed"
+
+
+def test_refreshed_weights_outside_the_recorded_ranges_need_a_new_conversion(tmp_path):
+    from ravel_hls import refresh
+    from ravel_hls.exceptions import CompatibilityError
+
+    model = narrow_chain()
+    kernel = hidden_kernel(model)
+    ordered = np.sort(np.random.default_rng(7).integers(-3, 4, size=kernel.shape) / 4, axis=0).astype("float32")
+    balanced = np.empty_like(ordered)
+    balanced[0::2], balanced[1::2] = ordered[:len(ordered) // 2], ordered[:len(ordered) // 2 - 1:-1]
+    kernel.assign(balanced)
+    project = packed_project(model, tmp_path / "balanced", Verification={"Mode": "disabled"})
+    # The same weights in another order, now with the largest values side by side.
+    kernel.assign(ordered)
+
+    with pytest.raises(CompatibilityError, match="ranges its multipliers were built for"):
+        refresh(project, model)

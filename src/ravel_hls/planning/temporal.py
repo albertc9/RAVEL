@@ -6,8 +6,9 @@ from .calibration import WINDOW_COST_PROFILE
 from dataclasses import replace
 from heapq import heappop, heappush
 from math import prod
-from .arithmetic import constant_arithmetic
+from .arithmetic import constant_arithmetic, dense_operands
 from .bridges import LOSSLESS_BRIDGES
+from .windows import finished_values
 from .strategies import StageContext, StageRequest, TEMPORAL_STRATEGIES
 from .search import SearchReport, plan_identity, search_candidate_limit
 from .resources import constraint_report, estimate_resources, rejection_reasons
@@ -46,7 +47,9 @@ def plan_temporal_chain(chain: TemporalChain, *, temporal_packing: int,
         block, parameters, native, paired=index == 0 and input_strategy == "phara"))
         for index, block in enumerate(chain.blocks))
     context = StageContext(chain.blocks[0].input.id, input_strategy, temporal_packing,
-                           dense_parallelism, input_cycles, dense_cycles, part, clock_period, arithmetic)
+                           dense_parallelism, input_cycles, dense_cycles, part, clock_period, arithmetic,
+                           dense_operands(chain, parameters, native),
+                           tuple((block.convolution.id, finished_values(block, native)) for block in chain.blocks))
     findings = []
     def candidates(request):
         evaluations = [strategy.evaluate(request) for strategy in sorted(strategies, key=lambda entry: (entry.id, entry.version))]

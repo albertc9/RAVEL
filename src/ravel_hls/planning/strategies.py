@@ -10,10 +10,11 @@ from ..domain.temporal import Finding, LayoutView, TemporalBlock
 from ..domain.graph import OperationFacts
 from .chain import Candidate, Cost, StreamContract
 from .schedules import TokenSchedule, temporal_schedule
-from .windows import arithmetic_schedules, dense_schedules, window_schedules
+from .windows import FinishedValues, arithmetic_schedules, dense_schedules, window_schedules
 from .calibration import WINDOW_COST_PROFILE, CONSTANT_MATRIX_COST_PROFILE, DENSE_MATRIX_OVERHEAD_CYCLES, multiplier_ports
 from ..analysis.multipliers import shared_operand_field, signed_width
-from .resources import logic_multiplier_luts
+from .resources import logic_is_measured
+from ..analysis.dense_products import SHORT_INPUT_BITS, DenseOperands, logic_products, pack_products
 
 
 @dataclass(frozen=True)
@@ -27,9 +28,14 @@ class StageContext:
     part: str | None = None
     clock_period: float | None = None
     arithmetic: tuple[tuple[str, tuple[ConstantArithmetic, ...]], ...] = ()
+    dense_operands: DenseOperands | None = None
+    finishes: tuple[tuple[str, FinishedValues | None], ...] = ()
 
     def arithmetic_for(self, operation_id):
         return next((choices for name, choices in self.arithmetic if name == operation_id), ())
+
+    def finish_for(self, operation_id):
+        return next((finish for name, finish in self.finishes if name == operation_id), None)
 
 
 @dataclass(frozen=True)
@@ -138,6 +144,7 @@ def _scheduled(request, strategy, version):
             Cost(implementation.input_words if confidence == "uncalibrated" else WINDOW_COST_PROFILE.window_cycles(implementation),
                  implementation.products, implementation.input_words),
             True, confidence, schedule, implementation, outside=outside,
+            finish=request.context.finish_for(block.convolution.id),
         ))
     return Capability(tuple(candidates), tuple(findings))
 
@@ -158,6 +165,24 @@ def _dense(request, strategy, version):
 MAX_ROM_WORD_BITS = 1024  # default width limit of the vendor arbitrary-precision integer
 
 
+def dense_forms(schedule, operands, ports):
+    """The ways to form the products of one schedule.
+
+    With the exact operand ranges, several outputs of a step share a
+    multiplier, or narrow products are formed in logic. The ranking of the
+    search weighs the two. Without the ranges or the ports of the device the
+    schedule keeps the form that follows from the types alone.
+    """
+    if operands is None or ports is None:
+        return (schedule,)
+    packed = pack_products(operands, schedule.mac_lanes, schedule.output_lanes, ports)
+    logic = logic_products(operands)
+    # Synthesis builds short products in logic whatever form asks for a multiplier.
+    unbound = packed is None and operands.values.bits <= SHORT_INPUT_BITS
+    forms = (packed,) * (packed is not None) + (logic,) * (unbound or logic_is_measured(logic))
+    return tuple(replace(schedule, shared_field=0, products_form=form) for form in forms) or (schedule,)
+
+
 def _dense_matrix(request, strategy, version):
     """A Dense with several outputs: sequential over input groups, some outputs per step."""
     head, layout, context = request.semantic, request.layout, request.context
@@ -171,15 +196,13 @@ def _dense_matrix(request, strategy, version):
               if context.dense_parallelism % factor == 0]
     mac_lanes = next((group for group in groups if lanes % group == 0
                       and group * weight.numeric_type.width <= MAX_ROM_WORD_BITS), 0)
-    # Outputs of one step meet the same input values, so two of them can share
-    # a multiplier when the packed operand fits the device.
     ports = multiplier_ports(context.part)
     widths = signed_width(layout.output.numeric_type), signed_width(weight.numeric_type)
     shared = shared_operand_field(*widths, ports) if ports else None
     schedules = tuple(
-        replace(schedule, shared_field=0, logic_luts=luts)
-        if (luts := logic_multiplier_luts(schedule.products, schedule.multipliers, *widths, context.part)) else schedule
-        for schedule in dense_schedules(head.attribute("n_in"), head.attribute("n_out"), mac_lanes, shared)) if mac_lanes else ()
+        form for schedule in (dense_schedules(head.attribute("n_in"), head.attribute("n_out"), mac_lanes, shared)
+                              if mac_lanes else ())
+        for form in dense_forms(schedule, context.dense_operands, ports))
     if not schedules:
         return Capability(findings=(Finding("strategy.geometry.dense_stream",
                                             "Dense input groups must divide the stream word and the Dense input", head.id),))
@@ -212,13 +235,13 @@ def _affine(request, strategy, version):
     candidates = []
     choices = request.context.arithmetic_for(request.semantic.convolution.id)
     for candidate, arithmetic in product(capability.candidates, choices):
-        for schedule in arithmetic_schedules(candidate.implementation.positions):
+        for schedule in arithmetic_schedules(candidate.implementation):
             confidence, outside = CONSTANT_MATRIX_COST_PROFILE.assess(
                 request.semantic, request.context.part, request.context.clock_period,
                 schedule=candidate.implementation, arithmetic=arithmetic, reuse=schedule.reuse_factor)
             candidates.append(replace(
                 candidate, arithmetic=arithmetic, arithmetic_schedule=schedule, confidence=confidence, outside=outside,
-                cost=Cost(CONSTANT_MATRIX_COST_PROFILE.cycles(arithmetic, candidate.implementation, schedule.reuse_factor),
+                cost=Cost(CONSTANT_MATRIX_COST_PROFILE.cycles(arithmetic, candidate.implementation, schedule),
                           candidate.cost.resource, candidate.cost.latency)))
     return Capability(tuple(candidates), capability.findings)
 

@@ -465,9 +465,11 @@ def _composed_stage_evidence(report_root, design, version, part, clock):
         except (OSError, ET.ParseError):
             continue
         reports.append((path, root))
+    planned = {stage["operation_ids"][0]: stage["dense"]
+               for stage in design.get("stages", ()) if stage.get("dense")}
     stages, used = {}, []
     for binding in bindings:
-        functions = []
+        functions, multipliers = [], 0
         for selector in binding["functions"]:
             matches = [(path, root) for path, root in reports
                        if ((top := root.findtext("./UserAssignments/TopModelName", "").strip()) == selector["name"]
@@ -486,5 +488,16 @@ def _composed_stage_evidence(report_root, design, version, part, clock):
                                   "loops": [{"name": loop.tag, "pipeline_ii": int(loop.findtext("PipelineII"))}
                                             for loop in root.findall("./PerformanceEstimates/SummaryOfLoopLatency/*") if loop.findtext("PipelineII") is not None]})
                 used.append(path)
+                if binding["stage_id"] in planned:
+                    multipliers += int(_required_text(root, "./AreaEstimates/Resources/DSP"))
         stages[binding["stage_id"]] = {"functions": functions, "realization": binding.get("realization", "measured")}
+        if binding["stage_id"] in planned:
+            # HLS can ignore a binding, which neither C verification nor CoSim
+            # shows. A plain product wider than one multiplier takes several.
+            dense = planned[binding["stage_id"]]
+            expected = dense["multipliers"]
+            if multipliers < expected or (multipliers > expected and (dense.get("packing") or dense.get("logic"))):
+                raise ProjectGenerationError(
+                    f"The plan gives {binding['stage_id']} {expected} multipliers, but Vitis built {multipliers}")
+            stages[binding["stage_id"]]["multipliers"] = {"planned": expected, "synthesized": multipliers}
     return stages, used

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from math import ceil, log2
 
 from ..domain.temporal import TemporalBlock
-from .windows import WindowSchedule, position_choices
+from .windows import InterleavedSchedule, WindowSchedule, position_choices
 
 MEASURED_PART = "xcku5p-ffvb676-2-e"
 MEASURED_CLOCK_NS = 5
@@ -143,9 +143,13 @@ class ConstantMatrixCostProfile(CostProfile):
         return (arithmetic.sharing.dsp_product_budget == 0 and reuse in (1, 2)
                 and (schedule is None or schedule.positions == max(position_choices(schedule.width))))
 
-    def cycles(self, arithmetic, schedule, reuse=1):
-        active_words = schedule.convolution_rows * schedule.width // schedule.positions
-        return schedule.input_words + active_words * (reuse - 1) + ceil(arithmetic.count("depth") / 4) + 3 + (reuse > 1)
+    def cycles(self, arithmetic, schedule, engines=None):
+        """Cycles of one frame; `engines` is the arithmetic schedule, full engines without it."""
+        reuse = engines.reuse_factor if engines else 1
+        words = schedule.width // schedule.positions
+        extra = (engines.closing_rows * words if isinstance(engines, InterleavedSchedule)
+                 else schedule.convolution_rows * words * (reuse - 1))
+        return schedule.input_words + extra + ceil(arithmetic.count("depth") / 4) + 3 + (reuse > 1)
 
     def to_dict(self):
         return {"id": self.id, "version": self.version, "status": "predicted",

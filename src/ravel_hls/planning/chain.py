@@ -10,7 +10,7 @@ from .bridges import Bridge, BridgeStrategy, LOSSLESS_BRIDGES
 from .arithmetic import ConstantArithmetic
 from .calibration import OutsideFact
 from .schedules import TokenSchedule
-from .windows import ArithmeticSchedule, DenseSchedule, WindowSchedule
+from .windows import ArithmeticSchedule, DenseSchedule, FinishedValues, InterleavedSchedule, WindowSchedule
 
 
 @dataclass(frozen=True)
@@ -70,8 +70,9 @@ class Candidate:
     schedule: TokenSchedule | None = None
     implementation: WindowSchedule | None = None
     arithmetic: ConstantArithmetic | None = None
-    arithmetic_schedule: ArithmeticSchedule | None = None
+    arithmetic_schedule: ArithmeticSchedule | InterleavedSchedule | None = None
     dense: DenseSchedule | None = None
+    finish: FinishedValues | None = None
     outside: tuple[OutsideFact, ...] = ()
 
     @property
@@ -79,16 +80,18 @@ class Candidate:
         return self.confidence in PREDICTED_CONFIDENCE
 
     @property
-    def identity(self) -> tuple[str, int, int, str, int]:
+    def identity(self) -> tuple[str, int, int, str, tuple[int, bool]]:
         return (self.id, self.version,
                 self.implementation.positions if self.implementation else self.dense.output_lanes if self.dense else 0,
-                self.arithmetic.proof.graph_sha256 if self.arithmetic else "",
-                self.arithmetic_schedule.reuse_factor if self.arithmetic_schedule else 1)
+                self.arithmetic.proof.graph_sha256 if self.arithmetic else self.dense.form if self.dense else "",
+                (self.arithmetic_schedule.reuse_factor, isinstance(self.arithmetic_schedule, InterleavedSchedule))
+                if self.arithmetic_schedule else (1, False))
 
     def to_dict(self) -> dict[str, object]:
         return {**({"arithmetic": self.arithmetic.to_dict()} if self.arithmetic else {}),
                 **({"arithmetic_schedule": self.arithmetic_schedule.to_dict()} if self.arithmetic_schedule else {}),
                 **({"dense": self.dense.to_dict()} if self.dense else {}),
+                **({"finish": self.finish.to_dict()} if self.finish else {}),
                 "strategy": {"id": self.id, "version": self.version},
                 "operation_ids": list(self.operation_ids), "input": self.input.to_dict(),
                 "output": self.output.to_dict(), "specialized": self.specialized,
@@ -137,7 +140,7 @@ class ChainPlan:
         return (self.cost.cycles if self.predicted else float("inf"), self.cost.resource, self.cost.latency)
 
     @property
-    def identity(self) -> tuple[tuple[str, int, int, str, int], ...]:
+    def identity(self) -> tuple[tuple[str, int, int, str, tuple[int, bool]], ...]:
         return tuple(stage.identity for stage in self.stages)
 
 

@@ -4,7 +4,9 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from .affine import convolution_function
 from .dense import engine_of
+from .windows import finished_operations
 
 
 def report_bindings(design: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -18,14 +20,16 @@ def report_bindings(design: Mapping[str, Any]) -> list[dict[str, Any]]:
             bindings.append({"stage_id": operation_ids[0], "functions": [], "realization": "zero-hardware-view"})
             continue
         if strategy in {"aria-window-stream", "aria-affine-window"}:
-            function = {"aria-window-stream": "scheduled_conv", "aria-affine-window": "scheduled_affine_conv"}[strategy]
-            if stage.get("arithmetic_schedule", {}).get("reuse_factor", 1) > 1:
-                function = "shared_conv"
+            function = "scheduled_conv" if strategy == "aria-window-stream" else convolution_function(stage)
             functions = [{"name": function, "config": native[operation_ids[0]]["config_symbol"]}]
+            finished = finished_operations(stage)
             for operation in operation_ids[1:]:
                 config = native[operation]["config_symbol"]
-                functions.append({"name": "relu", "config": config.replace("config", "relu_config")}
-                                 if operation.startswith("relu_") else {"name": "scheduled_pool", "config": config})
+                if operation.startswith("relu_"):
+                    if operation not in finished:
+                        functions.append({"name": "relu", "config": config.replace("config", "relu_config")})
+                else:
+                    functions.append({"name": "finished_pool" if operation in finished else "scheduled_pool", "config": config})
         elif strategy == "aria-dense-matrix":
             functions = [{"name": engine_of(stage["dense"]), "config": native[operation_ids[0]]["config_symbol"]}]
         elif strategy in {"hls4ml-temporal-block", "hls4ml-head-tail"}:
