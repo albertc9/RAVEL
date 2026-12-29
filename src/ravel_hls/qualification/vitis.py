@@ -10,7 +10,7 @@ from typing import Any
 import xml.etree.ElementTree as ET
 
 from ..exceptions import ProjectGenerationError, VerificationError
-from ..identity import QUALIFICATION_SCHEMA_VERSION
+from ..identity import MANIFEST_SCHEMA_VERSION, QUALIFICATION_SCHEMA_VERSION
 from ..project import RavelProject, open_project
 
 
@@ -80,10 +80,10 @@ def import_vitis_reports(
     """Parse a completed Vitis report tree and atomically attach its measurements."""
 
     project_view = project if isinstance(project, RavelProject) else open_project(project)
-    if project_view.manifest.get("schema_version") not in {2, 3, 4, 5, 6, 7, 8, 9, 10}:
+    if project_view.manifest.get("schema_version") not in range(2, MANIFEST_SCHEMA_VERSION + 1):
         raise ProjectGenerationError(
             "Vitis evidence can only be recorded for a schema-v2 through "
-            "schema-v7 project"
+            f"schema-v{MANIFEST_SCHEMA_VERSION} project"
         )
     if project_view.status.get("source_integrity") != "clean":
         raise VerificationError(

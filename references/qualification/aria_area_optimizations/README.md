@@ -4,6 +4,10 @@ Implementation: `07304ea` (digit sharing), `8979dc3` (packed Dense products, fin
 and `e51edc7` (engine for short Dense inputs) on `devel`. The `area2_*` projects were made at `e51edc7`. No release or publication was performed. All vendor runs use Vitis HLS/Vivado 2023.2, KU5P
 `xcku5p-ffvb676-2-e`, 5 ns, external P8/D4, `TargetII` 90, ordinary automatic selection, one core.
 
+This work belongs to Aria 1.9.0. The manifests of these projects record Aria 1.8.2 with schema 10, the identity of
+`devel` when they were made; Aria 1.8.2 itself (`429f8aa`) does not contain it. Aria 1.9.0 generates the same firmware
+files for `area2_m17_t90` and `area2_n01_t90`.
+
 ## Routed cores
 
 HLS supplies II and latency. Resources and WNS are routed out-of-context results. Capacities are 216,960 LUT,

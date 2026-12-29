@@ -105,7 +105,7 @@
   },
   "generation": {
     "id": "aria",
-    "version": "1.8.2"
+    "version": "1.9.0"
   },
   "model_facts": {
     "dense": [
@@ -526,64 +526,64 @@
     "executed_passes": [
       {
         "id": "pack-temporal-input",
-        "input_design_sha256": "a4fa4d8b9a3418cd75797f30b3aa98d265ed5f056e6b4ae49a475a675cc6301c",
+        "input_design_sha256": "8b0e7e7085df2fd0d27591dfbf72a08e708c68ab414e882c3213e19bcab79e6e",
         "order": 1,
-        "output_design_sha256": "8e7da7d9d4bcfc3b9b6dc605d111fd37fbee1eca9ba6f0d75e89b70360a2a300",
+        "output_design_sha256": "42f48fa5191763975fd946778b522bbb2574c908db9c31d77e9c53b85018d68a",
         "result": "applied",
         "version": 1
       },
       {
         "id": "fuse-repack-into-first-conv",
-        "input_design_sha256": "8e7da7d9d4bcfc3b9b6dc605d111fd37fbee1eca9ba6f0d75e89b70360a2a300",
+        "input_design_sha256": "42f48fa5191763975fd946778b522bbb2574c908db9c31d77e9c53b85018d68a",
         "order": 2,
-        "output_design_sha256": "1bd19aa8df980664d54e8eb1f8940692b94ec06d0cb43bdbb35c0315c030db80",
+        "output_design_sha256": "bc8fb088b4c60eb20f0e55bad6441c00530dff41eebe62ace2c4012e1dcb1c12",
         "result": "applied",
         "version": 2
       },
       {
         "id": "propagate-wide-relu-stream",
-        "input_design_sha256": "1bd19aa8df980664d54e8eb1f8940692b94ec06d0cb43bdbb35c0315c030db80",
+        "input_design_sha256": "bc8fb088b4c60eb20f0e55bad6441c00530dff41eebe62ace2c4012e1dcb1c12",
         "order": 3,
-        "output_design_sha256": "c562177c0202a0b6b13bcb5515beb75b21a77d6d529f5ac6e92b354bd5b09094",
+        "output_design_sha256": "8a1a48861757deb701a7b3c9ce4baa64bce9ee2b4a07be85d990c63b90d84733",
         "result": "applied",
         "version": 1
       },
       {
         "id": "specialize-nonoverlapping-maxpool",
-        "input_design_sha256": "c562177c0202a0b6b13bcb5515beb75b21a77d6d529f5ac6e92b354bd5b09094",
+        "input_design_sha256": "8a1a48861757deb701a7b3c9ce4baa64bce9ee2b4a07be85d990c63b90d84733",
         "order": 4,
-        "output_design_sha256": "1d5de1a82032590c91b26c7c83e19944035e7ddf404f4ec17b37c1886357d8e8",
+        "output_design_sha256": "6703f1cfe0f36a6256db422b8f8006915c821c6fb07b3a8e593d3e253f31d8a8",
         "result": "applied",
         "version": 1
       },
       {
         "id": "stream-flatten-into-dense",
-        "input_design_sha256": "1d5de1a82032590c91b26c7c83e19944035e7ddf404f4ec17b37c1886357d8e8",
+        "input_design_sha256": "6703f1cfe0f36a6256db422b8f8006915c821c6fb07b3a8e593d3e253f31d8a8",
         "order": 5,
-        "output_design_sha256": "944dde52369ea647baa9f0cc39497df0259ab1b9758c3ecac29b0dcb4731806f",
+        "output_design_sha256": "5544feb932f8ccd662105674ce0f4e346f5510a75f52f42d6fa23e196c603959",
         "result": "applied",
         "version": 1
       },
       {
         "id": "bind-shallow-internal-fifos",
-        "input_design_sha256": "944dde52369ea647baa9f0cc39497df0259ab1b9758c3ecac29b0dcb4731806f",
+        "input_design_sha256": "5544feb932f8ccd662105674ce0f4e346f5510a75f52f42d6fa23e196c603959",
         "order": 6,
-        "output_design_sha256": "689383694519328d672454dd87ac9a94dfe0c69ff3f96e0439148af1156532fe",
+        "output_design_sha256": "2b567ba02e4af57e4bf54f4f7dae39b75fc3ecfa6a07b7c9237a9cf616ac6a64",
         "result": "applied",
         "version": 1
       },
       {
         "id": "elide-dataflow-start-propagation",
-        "input_design_sha256": "689383694519328d672454dd87ac9a94dfe0c69ff3f96e0439148af1156532fe",
+        "input_design_sha256": "2b567ba02e4af57e4bf54f4f7dae39b75fc3ecfa6a07b7c9237a9cf616ac6a64",
         "order": 7,
-        "output_design_sha256": "3f1f9800df6ae808f0cd69eca0daa9a82bda6cc0a98bdcc616152961f4fa8c3d",
+        "output_design_sha256": "1f2c776e2467aae9b6da505a416b1ecc7f9c76624d4ea053832793e7c5683520",
         "result": "applied",
         "version": 1
       }
     ],
     "generation": {
       "id": "aria",
-      "version": "1.8.2"
+      "version": "1.9.0"
     },
     "implementation_plan": {
       "channels_per_row": 4,
@@ -805,7 +805,7 @@
         "pooling_wide": "max_pooling2d_x4_t"
       }
     },
-    "resolved_design_sha256": "3f1f9800df6ae808f0cd69eca0daa9a82bda6cc0a98bdcc616152961f4fa8c3d",
+    "resolved_design_sha256": "1f2c776e2467aae9b6da505a416b1ecc7f9c76624d4ea053832793e7c5683520",
     "resolver": {
       "id": "aria-explicit-pd",
       "version": 2

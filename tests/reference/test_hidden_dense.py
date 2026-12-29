@@ -101,6 +101,37 @@ def test_refresh_keeps_the_generation_and_the_recorded_dense_engine_of_a_real_ar
     assert "dense_matrix_stream" in header and "dense_matrix_shared_stream" not in header
 
 
+def test_refresh_rebuilds_the_same_design_files_of_a_real_aria182_project(tmp_path):
+    from pathlib import Path
+    from zipfile import ZipFile
+
+    from ravel_hls import Project, refresh
+
+    path = tmp_path / "aria182_fixture"
+    with ZipFile(Path(__file__).parent / "fixtures/aria182_refresh.zip") as archive:
+        archive.extractall(path)
+    original = Project.open(path)
+    assert original.manifest["schema_version"] == 10
+    assert original.manifest["profile"]["generation"]["version"] == "1.8.2"
+    assert original.status["source_integrity"] == "clean"
+    assert dense_stage(original.manifest["resolved_design"])["dense"]["packing"]["id"] == "shared-input-multiplier"
+    # The headers of the shared template library follow the installed version.
+    library = {"ravel_affine.h", "ravel_windows.h"}
+    design_files = lambda: {item.relative_to(path).as_posix(): item.read_bytes() for item in (path / "firmware").rglob("*")
+                            if item.is_file() and item.suffix != ".so" and item.name not in library}
+    recorded = design_files()
+
+    renewed = refresh(original, hidden_chain())
+
+    assert renewed.manifest["profile"]["generation"]["version"] == "1.8.2"
+    assert renewed.manifest["resolved_design"]["stages"] == original.manifest["resolved_design"]["stages"]
+    assert renewed.manifest["architecture_envelope_sha256"] == original.manifest["architecture_envelope_sha256"]
+    rebuilt = design_files()
+    assert [name for name in recorded.keys() | rebuilt.keys() if recorded.get(name) != rebuilt.get(name)] == []
+    assert renewed.manifest["verification"]["transformation_equivalence"] == "passed"
+    assert renewed.manifest["verification"]["stage_boundaries"]["status"] == "passed"
+
+
 def test_the_output_lanes_of_the_hidden_dense_follow_the_interval_target():
     relaxed = analyze(hidden_chain(), {"HLS": KU5P, "Optimization": {"TargetII": 400}}).to_dict()["resolved_design"]
     fastest = analyze(hidden_chain(), {"HLS": KU5P}).to_dict()["resolved_design"]

@@ -1,8 +1,8 @@
 """Code-owned product-generation identity, independent of package build tags."""
 
 ARIA_ID = "aria"
-ARIA_VERSION = "1.8.2"
-MANIFEST_SCHEMA_VERSION = 10
+ARIA_VERSION = "1.9.0"
+MANIFEST_SCHEMA_VERSION = 11
 QUALIFICATION_SCHEMA_VERSION = 5
 
 

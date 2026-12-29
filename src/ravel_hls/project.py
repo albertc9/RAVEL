@@ -10,6 +10,7 @@ from typing import Any
 
 from .config import RavelConfig
 from .exceptions import BuildError, ProjectGenerationError, VerificationError
+from .identity import MANIFEST_SCHEMA_VERSION
 from .manifest import _build_source_closure
 
 
@@ -114,9 +115,9 @@ class Project:
     def build(self) -> Any:
         """Run Vitis HLS for this project and attach its synthesis measurements."""
 
-        if self.manifest.get("schema_version") not in {2, 3, 4, 5, 6, 7, 8, 9, 10}:
+        if self.manifest.get("schema_version") not in range(2, MANIFEST_SCHEMA_VERSION + 1):
             raise BuildError(
-                "Vitis builds require a schema-v2 through schema-v7 RAVEL project"
+                f"Vitis builds require a schema-v2 through schema-v{MANIFEST_SCHEMA_VERSION} RAVEL project"
             )
         if self.status.get("source_integrity") != "clean":
             raise VerificationError(
@@ -168,20 +169,9 @@ def open_project(path: str | Path) -> RavelProject:
         raise ProjectGenerationError(
             f"Cannot read RAVEL project manifest at {manifest_path}: {error}"
         ) from error
-    if not isinstance(manifest, dict) or manifest.get("schema_version") not in {
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7,
-        8,
-        9,
-        10,
-    }:
+    if not isinstance(manifest, dict) or manifest.get("schema_version") not in range(1, MANIFEST_SCHEMA_VERSION + 1):
         raise ProjectGenerationError(
-            "RAVEL project manifest schema_version must be 1, 2, 3, 4, 5, 6, 7, 8, 9, or 10"
+            f"RAVEL project manifest schema_version must be 1 through {MANIFEST_SCHEMA_VERSION}"
         )
     implementation_plan = manifest.get("implementation_plan")
     if (

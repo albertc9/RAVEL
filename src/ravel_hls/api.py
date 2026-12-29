@@ -14,7 +14,7 @@ import uuid
 
 import numpy as np
 
-from .identity import ARIA_VERSION
+from .identity import ARIA_VERSION, MANIFEST_SCHEMA_VERSION
 from .domain.graph import NumericType
 from .verification.rtl_vectors import write_rtl_vectors
 
@@ -169,9 +169,9 @@ def refresh(
     from .analysis.model import _analyze_model, analyze
 
     project_view = project if isinstance(project, RavelProject) else open_project(project)
-    if project_view.manifest.get("schema_version") not in {5, 6, 7, 8, 9, 10}:
+    if project_view.manifest.get("schema_version") not in range(5, MANIFEST_SCHEMA_VERSION + 1):
         raise CompatibilityError(
-            "PHARA refresh requires a a schema-v5 through schema-v8 generated project"
+            f"PHARA refresh requires a schema-v5 through schema-v{MANIFEST_SCHEMA_VERSION} generated project"
         )
     if isinstance(model_or_parameters, Parameters):
         config = _refresh_configuration(project_view)
