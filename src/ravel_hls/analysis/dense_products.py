@@ -21,12 +21,8 @@ from .ranges import CodeRange, code_bits
 # every multiplier of a sum of two; from three on it leaves some in logic.
 SUM_BITS = 48
 SUMMED_LANES = 2
-# HLS moves a multiplier with an input of up to four bits to logic against its
-# binding, unless the input is unsigned, the operands are not both tiny and the
-# product is part of a sum of two.
+# Inputs up to this width need a function of their own to keep their multipliers.
 SHORT_INPUT_BITS = 4
-_SMALLEST_BOUND_INPUT = 2
-_SMALLEST_BOUND_PRODUCT = 6
 
 
 def dense_steps(weights: np.ndarray, mac_lanes: int, output_lanes: int) -> np.ndarray:
@@ -103,26 +99,34 @@ def _signed_bits(codes: np.ndarray) -> int:
     return max(code_bits(min(-1, int(codes.min())), int(codes.max())), 1)
 
 
+def synthesis_binds(values: CodeRange, weight_bits: int, summed_lanes: int) -> bool:
+    """Whether HLS builds the multipliers of a packing, as measured for 2 to 11 input bits.
+
+    It moves a multiplier with a short input to logic against its binding,
+    unless the input is unsigned, the product is part of a sum of two, and the
+    operands are not both tiny.
+    """
+    if values.bits > SHORT_INPUT_BITS:
+        return True
+    return (not values.signed and summed_lanes == SUMMED_LANES
+            and values.bits >= 2 and values.bits + weight_bits >= 6)
+
+
 def pack_products(operands: DenseOperands, mac_lanes: int, output_lanes: int, ports: tuple[int, int]) -> PackedProducts | None:
     """The packing with the fewest multipliers that fits the ports and that synthesis binds, or None."""
     wide, narrow = max(ports), min(ports)
-    input_bits = operands.values.bits
-    if input_bits + (not operands.values.signed) > narrow or input_bits < _SMALLEST_BOUND_INPUT:
-        return None
-    short = input_bits <= SHORT_INPUT_BITS
-    if short and operands.values.signed:
+    if operands.values.bits + (not operands.values.signed) > narrow:
         return None
     steps = dense_steps(operands.weights, mac_lanes, output_lanes)
     for packed in (count for count in range(output_lanes, 0, -1) if output_lanes % count == 0):
         weight_bits = _signed_bits(field_codes(steps, packed))
-        if short and input_bits + weight_bits < _SMALLEST_BOUND_PRODUCT:
-            continue
-        for lanes in (count for count in ((SUMMED_LANES,) if short else (SUMMED_LANES, 1)) if mac_lanes % count == 0):
+        for lanes in (count for count in (SUMMED_LANES, 1) if mac_lanes % count == 0):
             sums = field_sums(steps, lanes, operands.values)
             field_bits = max(weight_bits, (sums.high - sums.low).bit_length())
             # Fields as far apart as the port allows, which keeps the operand long.
             spacing = min((wide - weight_bits) // (packed - 1), (SUM_BITS - 1) // packed) if packed > 1 else field_bits
-            if weight_bits <= wide and field_bits <= spacing and packed * spacing < SUM_BITS:
+            if (weight_bits <= wide and field_bits <= spacing and packed * spacing < SUM_BITS
+                    and synthesis_binds(operands.values, weight_bits, lanes)):
                 return PackedProducts(packed, lanes, field_bits, spacing, weight_bits, operands.values,
                                       operands.accumulator_shift)
     return None

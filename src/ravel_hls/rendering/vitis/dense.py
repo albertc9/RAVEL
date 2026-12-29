@@ -227,7 +227,7 @@ void @NAME@(hls::stream<IN>& input, hls::stream<OUT>& output,
     unsigned group = 0, phase = 0;
 DenseMatrix:
     for (unsigned step = 0; step < STEPS; ++step) {
-        #pragma HLS PIPELINE II=1
+        #pragma HLS PIPELINE II=1@STYLE@
         if (group == 0 && phase == 0) input_word = input.read();
         code values[MAC_LANES];
         #pragma HLS ARRAY_PARTITION variable=values complete
@@ -257,16 +257,14 @@ DenseMatrix:
 '''
 
 
-def _exact_engine(note, name, *, constants="", removed="", products):
+def _exact_engine(note, name, *, constants="", removed="", products, style=""):
     text = _EXACT_ENGINE.lstrip("\n")
-    for mark, value in (("NAME", name), ("CONSTANTS", constants), ("REMOVED", removed), ("PRODUCTS", products),
-                        ("SHORT", str(SHORT_INPUT_BITS))):
+    for mark, value in (("NAME", name), ("CONSTANTS", constants), ("REMOVED", removed), ("PRODUCTS", products), ("STYLE", style)):
         text = text.replace(f"@{mark}@", value)
     return note + text
 
 
-PACKED_ENGINE = _exact_engine(
-    r'''// The sum of LANES packed products. The operand of a multiplier is the
+PACKED_SUM = r'''// The sum of LANES packed products. The operand of a multiplier is the
 // concatenation of PACK weights, stored with the borrow of the field below.
 template<class CODE, unsigned X_BITS, unsigned PACK, unsigned WEIGHT_BITS, unsigned SPACING, unsigned LANES>
 ap_uint<PACK * SPACING> dense_packed_sum(const CODE values[LANES], const ap_uint<PACK * WEIGHT_BITS> weights[LANES],
@@ -292,9 +290,11 @@ ap_uint<PACK * SPACING> dense_packed_sum(const CODE values[LANES], const ap_uint
     return sum.range(PACK * SPACING - 1, 0);
 }
 
-// HLS moves a multiplier with a short input to logic against its binding,
-// unless the sum of two is a function of its own. That costs registers and
-// LUT, so longer inputs, which keep their binding, stay inline.
+'''
+
+SEPARATE_SUM = r'''// HLS moves a multiplier with a short input to logic against its binding,
+// unless the sum of two is a function of its own. In a free-running pipeline
+// such a function needs no logic to hold its result.
 template<class CODE, unsigned X_BITS, unsigned PACK, unsigned WEIGHT_BITS, unsigned SPACING, unsigned LANES>
 ap_uint<PACK * SPACING> dense_separate_sum(const CODE values[LANES], const ap_uint<PACK * WEIGHT_BITS> weights[LANES],
                                            const ap_uint<PACK * SPACING> offsets) {
@@ -305,9 +305,13 @@ ap_uint<PACK * SPACING> dense_separate_sum(const CODE values[LANES], const ap_ui
     return dense_packed_sum<CODE, X_BITS, PACK, WEIGHT_BITS, SPACING, LANES>(values, weights, offsets);
 }
 
-// One input group meets OUT_LANES outputs per step; PACK of them share a
+'''
+
+
+def _packed_engine(name, sum_function, *, note="", style=""):
+    return _exact_engine(note + r'''// One input group meets OUT_LANES outputs per step; PACK of them share a
 // multiplier. An offset keeps every field non-negative, so splitting is wiring.
-''', "dense_matrix_packed_stream",
+''', name, style=style,
     constants="""    constexpr unsigned PACK = FORM::products_per_multiplier, FIELD = FORM::field_bits, SPACING = FORM::spacing_bits;
     constexpr unsigned LANES = FORM::summed_lanes, BLOCKS = MAC_LANES / LANES;
     static_assert(MAC_LANES % LANES == 0 && OUT_LANES % PACK == 0, "Packed lanes must divide the group and the outputs");
@@ -338,10 +342,7 @@ ap_uint<PACK * SPACING> dense_separate_sum(const CODE values[LANES], const ap_ui
                             word.range((lane + 1) * WEIGHT_BITS - 1, lane * WEIGHT_BITS);
                     }
                 }
-                if (X_BITS > @SHORT@)
-                    sums[block] = dense_packed_sum<code, X_BITS, PACK, WEIGHT_BITS, SPACING, LANES>(block_values, block_weights, offsets);
-                else
-                    sums[block] = dense_separate_sum<code, X_BITS, PACK, WEIGHT_BITS, SPACING, LANES>(block_values, block_weights, offsets);
+                sums[block] = @SUM@<code, X_BITS, PACK, WEIGHT_BITS, SPACING, LANES>(block_values, block_weights, offsets);
             }
             for (unsigned field = 0; field < PACK; ++field) {
                 #pragma HLS UNROLL
@@ -353,7 +354,11 @@ ap_uint<PACK * SPACING> dense_separate_sum(const CODE values[LANES], const ap_ui
                 }
                 accumulators[phase * OUT_LANES + bundle * PACK + field] += ((ap_uint<SUM>)partial) << SHIFT;
             }
-        }""")
+        }""".replace("@SUM@", sum_function))
+
+
+PACKED_ENGINE = _packed_engine("dense_matrix_packed_stream", "dense_packed_sum")
+SHORT_ENGINE = _packed_engine("dense_matrix_short_stream", "dense_separate_sum", note=SEPARATE_SUM, style=" style=frp")
 
 LOGIC_ENGINE = _exact_engine(
     "// One input group meets OUT_LANES outputs per step; the products are formed in logic.\n",
@@ -375,23 +380,29 @@ LOGIC_ENGINE = _exact_engine(
 
 
 ENGINES = {"dense_matrix_stream": ENGINE, "dense_matrix_shared_stream": SHARED_ENGINE,
-           "dense_matrix_packed_stream": PACKED_ENGINE, "dense_matrix_logic_stream": LOGIC_ENGINE}
-_ENGINE_OF_PACKING = {"shared-input-multiplier": "dense_matrix_shared_stream",
-                      "exact-range-fields": "dense_matrix_packed_stream"}
-_EXACT = {"dense_matrix_packed_stream", "dense_matrix_logic_stream"}
+           "dense_matrix_packed_stream": PACKED_ENGINE, "dense_matrix_short_stream": SHORT_ENGINE,
+           "dense_matrix_logic_stream": LOGIC_ENGINE}
+_PACKED = {"dense_matrix_packed_stream", "dense_matrix_short_stream"}
+_EXACT = _PACKED | {"dense_matrix_logic_stream"}
 
 
 def engine_of(schedule):
     """The function that implements a recorded schedule."""
     if schedule.get("logic"):
         return "dense_matrix_logic_stream"
-    return _ENGINE_OF_PACKING[schedule["packing"]["id"]] if schedule.get("packing") else "dense_matrix_stream"
+    packing = schedule.get("packing")
+    if not packing:
+        return "dense_matrix_stream"
+    if packing["id"] == "shared-input-multiplier":
+        return "dense_matrix_shared_stream"
+    short = CodeRange(*packing["input_codes"]).bits <= SHORT_INPUT_BITS
+    return "dense_matrix_short_stream" if short else "dense_matrix_packed_stream"
 
 
 def source(schedules):
     """Header text with only the engines the recorded schedules use."""
     used = {engine_of(schedule) for schedule in schedules}
-    return (PROLOGUE + (EXACT_HELPERS if used & _EXACT else "")
+    return (PROLOGUE + (EXACT_HELPERS if used & _EXACT else "") + (PACKED_SUM if used & _PACKED else "")
             + "".join(text for name, text in ENGINES.items() if name in used) + EPILOGUE)
 
 

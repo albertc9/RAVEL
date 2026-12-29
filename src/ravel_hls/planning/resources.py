@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from math import prod, ceil
 
+from ..analysis.dense_products import SHORT_INPUT_BITS
 from .calibration import device_of
 
 
@@ -22,15 +23,33 @@ def dense_luts(schedule) -> int:
     """LUT around the products of a sequential Dense matrix stage.
 
     The forms with exact ranges add, for every output of a step, one field per
-    group of summed input values. A product in logic takes one LUT per
+    group of summed input values; the function that keeps short inputs in their
+    multipliers also holds its result. A product in logic takes one LUT per
     partial-product bit and its share of the adder tree.
     """
     form = schedule.products_form
     if schedule.form == "packed":
-        return schedule.products // form.summed_lanes * (form.field_bits + 2)
+        held = 3 if form.values.bits <= SHORT_INPUT_BITS else 0
+        return schedule.products // form.summed_lanes * (form.field_bits + 2 + held)
     if schedule.form == "logic":
         return schedule.products * (form.values.bits * form.weight_bits + 2)
     return 32 * schedule.products
+
+
+def dense_rom_blocks(schedule, weight_bits) -> int:
+    """18-Kib blocks of the weights: one memory per output lane, 36 bits wide and 512 deep per block."""
+    form = schedule.products_form
+    word = schedule.mac_lanes * (form.weight_bits if form else weight_bits)
+    return schedule.output_lanes * ceil(word / 36) * ceil(schedule.steps / 512)
+
+
+def selection_luts(stage) -> int:
+    """LUT that select the input values of reused position engines, one per bit and further phase."""
+    engines, window = stage.arithmetic_schedule, stage.implementation
+    if engines is None or window is None:
+        return 0
+    bits = window.kernel_rows * window.channels * stage.input.numeric.width
+    return bits * engines.engines * (engines.reuse_factor - 1)
 
 
 @dataclass(frozen=True)
@@ -62,6 +81,8 @@ def estimate_resources(plan, chain) -> ResourceEstimate:
     matrix = dense_stage.dense.products if dense_stage.dense else 0
     matrix_multipliers = dense_stage.dense.multipliers if dense_stage.dense else 0
     matrix_luts = dense_luts(dense_stage.dense) if dense_stage.dense else 0
+    weight = next(p for p in chain.head.parameters if p.role == "weight")
+    blocks = dense_rom_blocks(dense_stage.dense, weight.numeric_type.width) if dense_stage.dense else ceil(dense_lanes / 12)
     history_bits = sum(s.implementation.kernel_rows * s.implementation.width * s.implementation.channels
                        * s.input.numeric.width for s in windows)
     window_products = sum(s.implementation.products for s in windows)
@@ -73,7 +94,8 @@ def estimate_resources(plan, chain) -> ResourceEstimate:
                 replicas = stage.arithmetic_schedule.engines if stage.arithmetic_schedule else chain.blocks[0].input.shape[1]
                 width = arithmetic.accumulator_numeric.width
                 adders = sum(arithmetic.count(name) for name in ("add_nodes", "subtract_nodes", "negate_nodes"))
-                lut += ceil(0.7 * width * adders * replicas)
+                # Shared digits leave few adders that merge into one, so each bit takes a LUT.
+                lut += width * adders * replicas + selection_luts(stage)
                 ff += width * (adders + arithmetic.count("output_values")) * replicas
                 dsp += arithmetic.count("multiply_nodes") * replicas
             else:
@@ -82,14 +104,14 @@ def estimate_resources(plan, chain) -> ResourceEstimate:
                 ff += 32 * products
                 dsp += products
         return ResourceEstimate(lut + matrix_luts, ff + 32 * matrix, dsp + matrix_multipliers,
-                                24 + ceil(dense_lanes / 12), "constant-matrix-structural-envelope-v1")
+                                24 + blocks, "constant-matrix-structural-envelope-v2")
     # Deliberately reserve independent envelopes: no LUT/DSP interchange is used
     # to waive a limit. Native constant folding may consume considerably less.
     return ResourceEstimate(
         8000 + 80 * window_products + 96 * first_products + (matrix_luts or 32 * dense_lanes),
         4000 + 32 * window_products + history_bits + 16 * first_products,
         window_products + first_products + (matrix_multipliers if matrix else dense_lanes),
-        24 + ceil(window_products / 12),
+        24 + ceil(window_products / 12) + (blocks if matrix else 0),
     )
 
 
