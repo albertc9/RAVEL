@@ -13,6 +13,7 @@ from .schedules import TokenSchedule, temporal_schedule
 from .windows import arithmetic_schedules, dense_schedules, window_schedules
 from .calibration import WINDOW_COST_PROFILE, CONSTANT_MATRIX_COST_PROFILE, DENSE_MATRIX_OVERHEAD_CYCLES, multiplier_ports
 from ..analysis.multipliers import shared_operand_field, signed_width
+from .resources import logic_multiplier_luts
 
 
 @dataclass(frozen=True)
@@ -173,8 +174,12 @@ def _dense_matrix(request, strategy, version):
     # Outputs of one step meet the same input values, so two of them can share
     # a multiplier when the packed operand fits the device.
     ports = multiplier_ports(context.part)
-    shared = shared_operand_field(signed_width(layout.output.numeric_type), signed_width(weight.numeric_type), ports) if ports else None
-    schedules = dense_schedules(head.attribute("n_in"), head.attribute("n_out"), mac_lanes, shared) if mac_lanes else ()
+    widths = signed_width(layout.output.numeric_type), signed_width(weight.numeric_type)
+    shared = shared_operand_field(*widths, ports) if ports else None
+    schedules = tuple(
+        replace(schedule, shared_field=0, logic_luts=luts)
+        if (luts := logic_multiplier_luts(schedule.products, schedule.multipliers, *widths, context.part)) else schedule
+        for schedule in dense_schedules(head.attribute("n_in"), head.attribute("n_out"), mac_lanes, shared)) if mac_lanes else ()
     if not schedules:
         return Capability(findings=(Finding("strategy.geometry.dense_stream",
                                             "Dense input groups must divide the stream word and the Dense input", head.id),))
@@ -183,7 +188,7 @@ def _dense_matrix(request, strategy, version):
     target = StreamContract(output.id, output.shape, output.numeric_type, head.attribute("n_out"))
     return Capability(tuple(Candidate(
         strategy, version, (head.id,), source, target,
-        Cost(schedule.steps + DENSE_MATRIX_OVERHEAD_CYCLES, schedule.multipliers, schedule.steps + DENSE_MATRIX_OVERHEAD_CYCLES), True,
+        Cost(schedule.steps + DENSE_MATRIX_OVERHEAD_CYCLES, schedule.multipliers or schedule.products, schedule.steps + DENSE_MATRIX_OVERHEAD_CYCLES), True,
         schedule=TokenSchedule(source.words, target.words, (source.words,) * target.words), dense=schedule)
         for schedule in schedules))
 

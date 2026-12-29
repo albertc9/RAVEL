@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from ravel_hls import analyze, convert
@@ -115,3 +117,67 @@ def test_two_hidden_dense_layers_are_recognized_but_outside_the_support_domain()
     assert report["recognition"]["tail"] == ["relu_2", "dense_1", "relu_3", "dense_2"]
     assert report["applicability"]["status"] == "unsupported"
     assert {item["code"] for item in report["applicability"]["findings"]} == {"family.support.head_form"}
+
+
+def dense_widths(input_fraction, weight_fraction):
+    """A hidden Dense with inputs of 3 and weights of 1 bit plus the given fractions."""
+    from test_model_class import make_model, quantizer
+
+    return make_model(first=quantizer("datalane"), inputs=quantizer("datalane", integer=2, fraction=input_fraction),
+                      weights=quantizer("weight", fraction=weight_fraction), hidden=(8,))
+
+
+def narrow_chain():
+    # Four-bit inputs and three-bit weights, as in the narrow fine-tuned model.
+    return dense_widths(1, 2)
+
+
+def dense_stage(design):
+    return next(stage for stage in design["stages"] if stage["strategy"]["id"] == "aria-dense-matrix")
+
+
+def test_narrow_products_use_logic_where_they_take_the_smaller_share_of_the_device(tmp_path, monkeypatch):
+    from ravel_hls.planning import resources
+    # Selection needs measured widths; open them here to check the choice and the lowering.
+    monkeypatch.setattr(resources, "MEASURED_LOGIC_MULTIPLIER_BITS", 64)
+
+    wide = dense_stage(analyze(dense_widths(8, 6), {"HLS": KU5P}).to_dict()["resolved_design"])["dense"]
+    unknown_device = dense_stage(analyze(narrow_chain(), {"HLS": {}}).to_dict()["resolved_design"])["dense"]
+    project = convert(narrow_chain(), tmp_path / "logic", {"HLS": KU5P, **VERIFIED})
+
+    assert wide["multipliers"] > 0 and "logic" not in wide
+    assert unknown_device["multipliers"] > 0 and "logic" not in unknown_device
+    narrow = dense_stage(project.manifest["resolved_design"])["dense"]
+    assert narrow["multipliers"] == 0 and "packing" not in narrow
+    assert narrow["logic"]["estimated_luts"] == narrow["products"] * 4 * 3
+    # Vendor reports are read by function name, so the binding has to name the generated function.
+    binding = next(item for item in project.manifest["resolved_design"]["report_bindings"] if item["stage_id"] == "dense_0")
+    header = (project.path / "firmware/nnet_utils/ravel_dense.h").read_text()
+    assert re.findall(r"void (\w+)\(", header) == [binding["functions"][0]["name"]]
+    assert project.manifest["verification"]["transformation_equivalence"] == "passed"
+    assert project.manifest["verification"]["stage_boundaries"]["status"] == "passed"
+
+
+def test_logic_multipliers_wait_for_measurements_of_their_widths():
+    dense = dense_stage(analyze(narrow_chain(), {"HLS": KU5P}).to_dict()["resolved_design"])["dense"]
+
+    assert dense["packing"]["products_per_multiplier"] == 2
+    assert "logic" not in dense
+
+
+def test_a_recorded_logic_multiplier_stays_when_the_parameters_are_refreshed(tmp_path, monkeypatch):
+    from ravel_hls import refresh
+    from ravel_hls.planning import resources
+
+    model = narrow_chain()
+    with monkeypatch.context() as measured:
+        measured.setattr(resources, "MEASURED_LOGIC_MULTIPLIER_BITS", 64)
+        project = convert(model, tmp_path / "logic_refresh", {"HLS": KU5P, **VERIFIED})
+    kernel = next(layer.kernel for layer in model.layers if layer.name == "hidden_0")
+    kernel.assign(-kernel.numpy())
+
+    renewed = refresh(project, model)
+
+    assert dense_stage(renewed.manifest["resolved_design"]) == dense_stage(project.manifest["resolved_design"])
+    assert dense_stage(renewed.manifest["resolved_design"])["dense"]["multipliers"] == 0
+    assert renewed.manifest["verification"]["stage_boundaries"]["status"] == "passed"

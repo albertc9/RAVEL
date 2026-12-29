@@ -10,6 +10,23 @@ from .calibration import device_of
 DEVICE_CAPACITY = {"xcku5p": {"LUT": 216960, "FF": 433920, "DSP": 1824, "BRAM": 960}}
 RESOURCE_NAMES = ("LUT", "FF", "DSP", "BRAM")
 
+# Largest sum of operand widths for which multipliers in logic were measured.
+# There is no measurement yet, so Dense multipliers stay in DSP.
+MEASURED_LOGIC_MULTIPLIER_BITS = 0
+
+
+def logic_multiplier_luts(products, multipliers, input_bits, weight_bits, part) -> int:
+    """LUT for `products` multipliers in logic, or 0 when `multipliers` DSP are the better choice.
+
+    The form that takes the smaller share of the device is used. One LUT per
+    partial-product bit is a structural estimate.
+    """
+    capacity = DEVICE_CAPACITY.get(device_of(part))
+    if capacity is None or input_bits + weight_bits > MEASURED_LOGIC_MULTIPLIER_BITS:
+        return 0
+    luts = products * input_bits * weight_bits
+    return luts if luts * capacity["DSP"] < multipliers * capacity["LUT"] else 0
+
 
 @dataclass(frozen=True)
 class ResourceEstimate:
@@ -39,6 +56,7 @@ def estimate_resources(plan, chain) -> ResourceEstimate:
     dense_lanes = dense_stage.cost.resource
     matrix = dense_stage.dense.products if dense_stage.dense else 0
     matrix_multipliers = dense_stage.dense.multipliers if dense_stage.dense else 0
+    logic_luts = dense_stage.dense.logic_luts if dense_stage.dense else 0
     history_bits = sum(s.implementation.kernel_rows * s.implementation.width * s.implementation.channels
                        * s.input.numeric.width for s in windows)
     window_products = sum(s.implementation.products for s in windows)
@@ -58,14 +76,14 @@ def estimate_resources(plan, chain) -> ResourceEstimate:
                 lut += 96 * products
                 ff += 32 * products
                 dsp += products
-        return ResourceEstimate(lut + 32 * matrix, ff + 32 * matrix, dsp + matrix_multipliers,
+        return ResourceEstimate(lut + 32 * matrix + logic_luts, ff + 32 * matrix, dsp + matrix_multipliers,
                                 24 + ceil(dense_lanes / 12), "constant-matrix-structural-envelope-v1")
     # Deliberately reserve independent envelopes: no LUT/DSP interchange is used
     # to waive a limit. Native constant folding may consume considerably less.
     return ResourceEstimate(
-        8000 + 80 * window_products + 96 * first_products + 32 * dense_lanes,
+        8000 + 80 * window_products + 96 * first_products + 32 * dense_lanes + logic_luts,
         4000 + 32 * window_products + history_bits + 16 * first_products,
-        window_products + first_products + dense_lanes,
+        window_products + first_products + (0 if logic_luts else dense_lanes),
         24 + ceil(window_products / 12),
     )
 

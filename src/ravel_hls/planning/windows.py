@@ -78,6 +78,8 @@ class DenseSchedule:
     # Field width when two outputs of a step share one multiplier per input
     # value; zero keeps one multiplier per product.
     shared_field: int = 0
+    # Estimated LUT when the products are formed in logic; zero uses DSP.
+    logic_luts: int = 0
 
     @property
     def steps(self) -> int:
@@ -89,6 +91,9 @@ class DenseSchedule:
 
     @property
     def multipliers(self) -> int:
+        """Hardware multipliers of the device, not products."""
+        if self.logic_luts:
+            return 0
         return self.products // 2 if self.shared_field else self.products
 
     def to_dict(self) -> dict:
@@ -97,6 +102,8 @@ class DenseSchedule:
                 "steps": self.steps, "products": self.products, "multipliers": self.multipliers,
                 **({"packing": {"id": "shared-input-multiplier", "version": 1, "products_per_multiplier": 2,
                                 "field_bits": self.shared_field}} if self.shared_field else {}),
+                **({"logic": {"id": "logic-multiplier", "version": 1,
+                              "estimated_luts": self.logic_luts}} if self.logic_luts else {}),
                 "accumulation": "ordered", "target_loop_ii": 1}
 
 

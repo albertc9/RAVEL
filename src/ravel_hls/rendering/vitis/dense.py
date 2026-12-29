@@ -86,6 +86,11 @@ DenseMatrix:
 }
 '''
 
+# The same schedule for operands too narrow to be worth a DSP.
+LOGIC_ENGINE = ("// One input group meets OUT_LANES outputs per step; the products are formed in logic.\n"
+                + ENGINE[ENGINE.index("template<"):]
+                .replace("dense_matrix_stream", "dense_matrix_logic_stream").replace("impl=dsp", "impl=fabric"))
+
 SHARED_ENGINE = r'''// Two outputs of a step meet the same input values, so one multiplier forms
 // both products of an input value: (high * 2^FIELD + low) * x. FIELD is the
 // signed width of one product, so the low field is low * x exactly, and
@@ -183,10 +188,20 @@ DenseMatrix:
 '''
 
 
+ENGINES = {"dense_matrix_stream": ENGINE, "dense_matrix_logic_stream": LOGIC_ENGINE,
+           "dense_matrix_shared_stream": SHARED_ENGINE}
+
+
+def engine_of(schedule):
+    """The function that implements a recorded schedule."""
+    return ("dense_matrix_shared_stream" if schedule.get("packing")
+            else "dense_matrix_logic_stream" if schedule.get("logic") else "dense_matrix_stream")
+
+
 def source(schedules):
     """Header text with only the engines the recorded schedules use."""
-    shared = [bool(schedule.get("packing")) for schedule in schedules]
-    return PROLOGUE + (ENGINE if not all(shared) else "") + (SHARED_ENGINE if any(shared) else "") + EPILOGUE
+    used = {engine_of(schedule) for schedule in schedules}
+    return PROLOGUE + "".join(text for name, text in ENGINES.items() if name in used) + EPILOGUE
 
 
 def matrix_words(parameter, schedule):
@@ -245,12 +260,10 @@ def emit_matrix(stage, native, payload, current_symbol, current_type, stream):
     stream(binding["output_type"], binding["output_symbol"])
     arguments = (f"{current_type}, {binding['output_type']}, {binding['config_symbol']}, {schedule['mac_lanes']}, "
                  f"{schedule['output_lanes']}, {weight.numeric_type['width']}, {schedule['steps']}")
-    function = "dense_matrix_stream"
     if schedule.get("packing"):
         # The field is the sum of the signed operand widths; the weight's follows from its recorded type.
         weight_bits = weight.numeric_type["width"] + (0 if weight.numeric_type["signed"] else 1)
         arguments += f", {schedule['packing']['field_bits'] - weight_bits}, {weight_bits}"
-        function = "dense_matrix_shared_stream"
-    call = (f"    ravel::{function}<{arguments}>({current_symbol}, {binding['output_symbol']}, "
+    call = (f"    ravel::{engine_of(schedule)}<{arguments}>({current_symbol}, {binding['output_symbol']}, "
             f"{weight.symbol}_ravel_matrix, {bias.symbol});")
     return call, binding["output_symbol"], binding["output_type"]
