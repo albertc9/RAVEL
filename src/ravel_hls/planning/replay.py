@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+from ..analysis.phara import SharingPolicy
 from ..exceptions import CompatibilityError
 from ..manifest import canonical_sha256
 from .arithmetic import constant_arithmetic
@@ -28,7 +29,7 @@ def replay_design(recorded, fresh, generation, *, chain=None, parameters=None, n
         if not previous:
             continue
         candidates = constant_arithmetic(blocks[previous["operation_id"]], parameters, native,
-                                         paired=previous["paired"], dsp_budgets=(previous["dsp_product_budget"],))
+                                         paired=previous["paired"], sharing=SharingPolicy.recorded(previous))
         if not candidates:
             raise CompatibilityError("Refreshed parameters no longer satisfy the recorded arithmetic contract; use ordinary conversion")
         stage["arithmetic"] = candidates[0].to_dict()

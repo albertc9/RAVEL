@@ -140,9 +140,7 @@ class ConstantMatrixCostProfile(CostProfile):
         )
 
     def measured_choice(self, block, schedule, arithmetic, reuse):
-        budget = arithmetic.dsp_product_budget
-        return ((budget == 0 or (budget == 16 and arithmetic.paired and arithmetic.count("multiply_nodes") <= 4))
-                and reuse in (1, 2)
+        return (arithmetic.sharing.dsp_product_budget == 0 and reuse in (1, 2)
                 and (schedule is None or schedule.positions == max(position_choices(schedule.width))))
 
     def cycles(self, arithmetic, schedule, reuse=1):

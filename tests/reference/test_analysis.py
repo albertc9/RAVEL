@@ -480,7 +480,7 @@ def test_public_analysis_reports_the_selected_phara_fused_region() -> None:
     assert realization["kind"] == "hybrid"
     assert realization["policy"] == {
         "id": "phara-hybrid-csd-cse-dsp",
-        "version": 1,
+        "version": 2,
     }
     assert realization["proof"]["status"] == "proven"
     assert len(realization["proof"]["identity"]) == 64
@@ -490,18 +490,15 @@ def test_public_analysis_reports_the_selected_phara_fused_region() -> None:
         "convolution_rows": 2,
         "filter_lanes": 7,
         "output_values": 14,
-        "shift_nodes": 28,
-        "add_nodes": 78,
-        "subtract_nodes": 19,
-        "negate_nodes": 13,
+        "shift_nodes": 47,
+        "add_nodes": 49,
+        "subtract_nodes": 40,
+        "negate_nodes": 1,
         "constant_nodes": 6,
-        "depth": 7,
-        "max_fanout": 11,
+        "depth": 5,
+        "max_fanout": 12,
         "shared_product_uses": 5,
-        "shared_pair_uses": 1,
-        "multiply_nodes": 14,
-        "dsp_product_budget": 16,
-        "dsp_product_uses": 14,
+        "shared_pair_uses": 39,
     }
 
 

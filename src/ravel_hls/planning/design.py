@@ -1,5 +1,5 @@
 """Resolve immutable frontend facts through capability and plan services."""
-from ..analysis.phara import PHARA_HYBRID_DSP_PRODUCT_BUDGET, analyze_direct_parameters, analyze_hybrid_parameters
+from ..analysis.phara import CURRENT_SHARING, SharingPolicy, analyze_direct_parameters, analyze_hybrid_parameters
 from ..domain.graph import GraphFacts
 from ..domain.temporal import recognize_temporal_chain, support_findings
 from ..profiles.aria.plan import build_implementation_plan
@@ -45,7 +45,7 @@ def resolve_model_design(generation, facts: GraphFacts, frontend_provenance, cho
                     analyze_hybrid_parameters(
                         model_facts,
                         parameter_payload,
-                        dsp_product_budget=PHARA_HYBRID_DSP_PRODUCT_BUDGET,
+                        sharing=SharingPolicy.recorded(recorded_design["coefficient_realization"]) if recorded_design else CURRENT_SHARING,
                         accumulator_numeric=native["conv2d_0"]["accumulator_numeric"],
                     )
                     if plan["phara"]["realization"] == "hybrid"

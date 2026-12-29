@@ -330,6 +330,30 @@ def test_refresh_retains_the_generation_and_arithmetic_schedule_of_a_real_aria17
     assert [stage["strategy"] for stage in stages] == [stage["strategy"] for stage in original.manifest["resolved_design"]["stages"]]
     assert stages[1]["arithmetic_schedule"] == original.manifest["resolved_design"]["stages"][1]["arithmetic_schedule"]
     assert renewed.manifest["architecture_envelope_sha256"] == original.manifest["architecture_envelope_sha256"]
+    # The recorded graph is rebuilt by the sharing policy that made it.
+    recorded = [stage.get("arithmetic") for stage in original.manifest["resolved_design"]["stages"]]
+    assert {item["policy"]["version"] for item in recorded if item} == {1}
+    assert [stage.get("arithmetic") for stage in stages] == recorded
+
+
+def test_new_constant_matrices_share_digits_and_keep_that_policy_on_refresh(tmp_path):
+    from ravel_hls import refresh
+
+    model = Path(__file__).parent / "fixtures/two_block_k5s3_c3.keras"
+    project = convert(model, tmp_path / "shared_digits", {
+        "HLS": {"Part": "xcku5p-ffvb676-2-e", "ClockPeriod": 5},
+        "Verification": {"Mode": "required", "Samples": 8},
+    })
+    built = [stage["arithmetic"] for stage in project.manifest["resolved_design"]["stages"] if stage.get("arithmetic")]
+    assert built
+    assert {(item["policy"]["version"], item["dsp_product_budget"]) for item in built} == {(2, 0)}
+    assert project.manifest["verification"]["transformation_equivalence"] == "passed"
+
+    renewed = refresh(project, model)
+
+    assert [stage["arithmetic"] for stage in renewed.manifest["resolved_design"]["stages"]
+            if stage.get("arithmetic")] == built
+    assert renewed.manifest["architecture_envelope_sha256"] == project.manifest["architecture_envelope_sha256"]
 
 
 def test_supplied_vectors_augment_the_mandatory_corpus_and_rtl_uses_the_builtin_vectors(tmp_path):

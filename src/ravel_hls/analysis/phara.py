@@ -12,9 +12,32 @@ import numpy as np
 
 from ..domain import ParameterPayload
 from ..exceptions import CompatibilityError
+from .digit_sharing import share_digits
 
 
-PHARA_HYBRID_DSP_PRODUCT_BUDGET = 16
+# How a constant matrix graph shares arithmetic. Version 1 shares whole products
+# and pairs of them; a project recorded with it is refreshed with it. Version 2
+# shares pairs of signed digits.
+WHOLE_PRODUCT_SHARING = 1
+DIGIT_SHARING = 2
+
+
+@dataclass(frozen=True)
+class SharingPolicy:
+    """The recorded choices that rebuild a constant matrix graph from new coefficients."""
+
+    version: int
+    dsp_product_budget: int
+
+    @classmethod
+    def recorded(cls, realization: Mapping[str, Any]) -> "SharingPolicy":
+        budget = realization.get("dsp_product_budget", realization["graph_summary"].get("dsp_product_budget", 0))
+        return cls(realization["policy"]["version"], budget)
+
+
+# With shared digits, 16 multiplied products save about one percent of the adder
+# bits, so new graphs use no DSP.
+CURRENT_SHARING = SharingPolicy(DIGIT_SHARING, 0)
 
 
 @dataclass(frozen=True)
@@ -466,7 +489,7 @@ def analyze_da_parameters(
 ) -> dict[str, Any]:
     """Analyze and serialize the coefficient-specific PHARA DA graph."""
 
-    weight_codes, bias_codes, convolution_stride, modulus, lowering = (
+    weight_codes, bias_codes, convolution_stride, modulus, input_bits, lowering = (
         _parameter_supertile_inputs(model_facts, parameter_payload, accumulator_numeric)
     )
     analysis = analyze_da_supertile(
@@ -474,10 +497,11 @@ def analyze_da_parameters(
         aligned_bias_codes=bias_codes,
         convolution_stride=convolution_stride,
         modulus=modulus,
+        input_bits=input_bits,
     )
     return {
         "kind": "da",
-        "policy": {"id": "phara-da-csd-cse", "version": 1},
+        "policy": {"id": "phara-da-csd-cse", "version": DIGIT_SHARING},
         "graph_sha256": analysis.proof.graph_sha256,
         "proof": {
             "status": analysis.proof.status,
@@ -494,12 +518,12 @@ def analyze_hybrid_parameters(
     model_facts: Mapping[str, Any],
     parameter_payload: ParameterPayload,
     *,
-    dsp_product_budget: int,
+    sharing: SharingPolicy = CURRENT_SHARING,
     accumulator_numeric: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Analyze and serialize a DSP-bounded PHARA affine graph."""
 
-    weight_codes, bias_codes, convolution_stride, modulus, lowering = (
+    weight_codes, bias_codes, convolution_stride, modulus, input_bits, lowering = (
         _parameter_supertile_inputs(model_facts, parameter_payload, accumulator_numeric)
     )
     analysis = analyze_hybrid_supertile(
@@ -507,11 +531,13 @@ def analyze_hybrid_parameters(
         aligned_bias_codes=bias_codes,
         convolution_stride=convolution_stride,
         modulus=modulus,
-        dsp_product_budget=dsp_product_budget,
+        input_bits=input_bits,
+        dsp_product_budget=sharing.dsp_product_budget,
+        policy_version=sharing.version,
     )
     return {
         "kind": "hybrid",
-        "policy": {"id": "phara-hybrid-csd-cse-dsp", "version": 1},
+        "policy": {"id": "phara-hybrid-csd-cse-dsp", "version": sharing.version},
         "graph_sha256": analysis.proof.graph_sha256,
         "proof": {
             "status": analysis.proof.status,
@@ -546,7 +572,7 @@ def _parameter_supertile_inputs(
     model_facts: Mapping[str, Any],
     parameter_payload: ParameterPayload,
     accumulator_numeric: Mapping[str, Any] | None,
-) -> tuple[tuple[tuple[int, ...], ...], tuple[int, ...], int, int, dict[str, Any]]:
+) -> tuple[tuple[tuple[int, ...], ...], tuple[int, ...], int, int, int, dict[str, Any]]:
     """Return the first convolution in the integer codes of its accumulator."""
     operations = {
         operation["id"]: operation for operation in model_facts["operations"]
@@ -590,6 +616,7 @@ def _parameter_supertile_inputs(
         tuple(int(value) for value in np.rint(aligned_bias).astype(np.int64).reshape(-1)),
         convolution["attributes"]["stride_height"],
         1 << accumulator["width"],
+        input_numeric["width"],
         graph_lowering(input_numeric, accumulator, output_numeric),
     )
 
@@ -617,6 +644,7 @@ def analyze_da_supertile(
     aligned_bias_codes: tuple[int, ...],
     convolution_stride: int,
     modulus: int,
+    input_bits: int = 16,
 ) -> DaSupertileAnalysis:
     """Build and prove a multiplierless CSD/CSE realization."""
 
@@ -626,6 +654,7 @@ def analyze_da_supertile(
         convolution_stride=convolution_stride,
         modulus=modulus,
         dsp_product_budget=0,
+        input_bits=input_bits,
     )
     return DaSupertileAnalysis(graph, proof, summary)
 
@@ -637,6 +666,8 @@ def analyze_hybrid_supertile(
     convolution_stride: int,
     modulus: int,
     dsp_product_budget: int,
+    policy_version: int = DIGIT_SHARING,
+    input_bits: int = 16,
 ) -> HybridSupertileAnalysis:
     """Build and prove a DSP-bounded CSD/CSE realization."""
 
@@ -648,6 +679,8 @@ def analyze_hybrid_supertile(
         convolution_stride=convolution_stride,
         modulus=modulus,
         dsp_product_budget=dsp_product_budget,
+        policy_version=policy_version,
+        input_bits=input_bits,
     )
     return HybridSupertileAnalysis(graph, proof, summary)
 
@@ -661,37 +694,38 @@ def _analyze_csd_supertile(
     dsp_product_budget: int,
     convolution_rows: int = 2,
     balanced: bool = False,
+    policy_version: int = DIGIT_SHARING,
+    input_bits: int = 16,
 ) -> tuple[AffineGraph, AffineProof, Mapping[str, int]]:
-    """Build the shared affine graph used by DA and hybrid realizations."""
+    """Build the shared affine graph used by DA and hybrid realizations.
 
+    `input_bits` only weighs which pairs are shared first.
+    """
+
+    if policy_version not in (WHOLE_PRODUCT_SHARING, DIGIT_SHARING):
+        raise ValueError(f"Constant matrix sharing version {policy_version} is not known")
     kernel_rows = len(weight_codes)
     filter_lanes = len(aligned_bias_codes)
     input_rows = kernel_rows + (convolution_rows - 1) * convolution_stride
     input_ids = tuple(f"x{row}" for row in range(input_rows))
-    nodes: list[AffineNode] = []
-    shifted_nodes: dict[tuple[str, int], str] = {}
-    product_nodes: dict[tuple[str, int], str] = {}
-    constant_nodes: dict[int, str] = {}
-    pair_nodes: dict[tuple[str, str, str], str] = {}
-    output_ids = []
+    outputs: list[tuple[str, dict[int, int], int]] = []
     reference = []
-    product_uses = 0
-    shared_pair_uses = 0
-    product_demands: Counter[tuple[str, int]] = Counter()
     for convolution_row in range(convolution_rows):
         input_offset = convolution_row * convolution_stride
         for filter_lane in range(filter_lanes):
-            for kernel_row in range(kernel_rows):
-                coefficient = _centered_code(
-                    weight_codes[kernel_row][filter_lane], modulus
-                )
-                if coefficient:
-                    product_demands[
-                        (input_ids[input_offset + kernel_row], coefficient)
-                    ] += 1
-    dsp_products = {
-        product
-        for product in sorted(
+            coefficients = {
+                input_offset + kernel_row: coefficient
+                for kernel_row in range(kernel_rows)
+                if (coefficient := _centered_code(weight_codes[kernel_row][filter_lane], modulus))
+            }
+            bias = _centered_code(aligned_bias_codes[filter_lane], modulus)
+            outputs.append((f"y{convolution_row}_f{filter_lane}", coefficients, bias))
+            reference.append((*(coefficients.get(row, 0) for row in range(input_rows)), bias))
+    product_demands: Counter[tuple[int, int]] = Counter(
+        product for _, coefficients, _ in outputs for product in coefficients.items()
+    )
+    dsp_products = frozenset(
+        sorted(
             (
                 product
                 for product in product_demands
@@ -700,11 +734,82 @@ def _analyze_csd_supertile(
             key=lambda product: (
                 -(len(_canonical_signed_digits(product[1])) - 1),
                 -product_demands[product],
-                product[0],
+                input_ids[product[0]],
                 product[1],
             ),
         )[:dsp_product_budget]
+    )
+    if policy_version == DIGIT_SHARING:
+        shared = share_digits(input_ids=input_ids, input_bits=input_bits, outputs=outputs, multiplied=dsp_products,
+                              modulus=modulus, digits=_canonical_signed_digits)
+        nodes = [AffineNode(*node) for node in shared.nodes]
+        output_ids, shared_pair_uses = shared.output_ids, shared.shared_uses
+    else:
+        nodes, output_ids, shared_pair_uses = _share_whole_products(input_ids, outputs, dsp_products, modulus, balanced)
+
+    graph = AffineGraph(input_ids, tuple(nodes), tuple(output_ids), modulus)
+    proof = prove_equivalent(graph, tuple(reference))
+    operations = ("shift", "add", "subtract", "negate", "constant", "multiply")
+    operation_counts = {
+        operation: sum(node.operation == operation for node in graph.nodes)
+        for operation in operations
     }
+    # Version 1 counted a shift as a level; it is wiring.
+    wiring = {"constant", "shift"} if policy_version == DIGIT_SHARING else {"constant"}
+    depths = {input_id: 0 for input_id in graph.input_ids}
+    fanout = {input_id: 0 for input_id in graph.input_ids}
+    for node in graph.nodes:
+        depths[node.id] = max((depths[i] for i in node.inputs), default=0) + (node.operation not in wiring)
+        fanout.setdefault(node.id, 0)
+        for input_id in node.inputs:
+            fanout[input_id] = fanout.get(input_id, 0) + 1
+    for output_id in graph.output_ids:
+        fanout[output_id] = fanout.get(output_id, 0) + 1
+    summary = {
+        "input_rows": input_rows,
+        "convolution_rows": convolution_rows,
+        "filter_lanes": filter_lanes,
+        "output_values": len(output_ids),
+        "shift_nodes": operation_counts["shift"],
+        "add_nodes": operation_counts["add"],
+        "subtract_nodes": operation_counts["subtract"],
+        "negate_nodes": operation_counts["negate"],
+        "constant_nodes": operation_counts["constant"],
+        "depth": max(depths[output_id] for output_id in graph.output_ids),
+        "max_fanout": max(fanout.values()),
+        "shared_product_uses": sum(product_demands.values()) - len(product_demands),
+        "shared_pair_uses": shared_pair_uses,
+    }
+    if dsp_product_budget:
+        summary.update(
+            {
+                "multiply_nodes": operation_counts["multiply"],
+                "dsp_product_budget": dsp_product_budget,
+                "dsp_product_uses": sum(
+                    product_demands[product] for product in dsp_products
+                ),
+            }
+        )
+    return graph, proof, MappingProxyType(summary)
+
+
+def _share_whole_products(
+    input_ids: tuple[str, ...],
+    outputs: list[tuple[str, dict[int, int], int]],
+    multiplied: frozenset[tuple[int, int]],
+    modulus: int,
+    balanced: bool,
+) -> tuple[list[AffineNode], list[str], int]:
+    """Sharing version 1: build each product once, then share pairs of whole terms."""
+
+    dsp_products = {(input_ids[index], coefficient) for index, coefficient in multiplied}
+    nodes: list[AffineNode] = []
+    shifted_nodes: dict[tuple[str, int], str] = {}
+    product_nodes: dict[tuple[str, int], str] = {}
+    constant_nodes: dict[int, str] = {}
+    pair_nodes: dict[tuple[str, str, str], str] = {}
+    output_ids: list[str] = []
+    shared_pair_uses = 0
 
     def combine(operation: str, left: str, right: str, node_id: str) -> str:
         nonlocal shared_pair_uses
@@ -776,27 +881,11 @@ def _analyze_csd_supertile(
         return constant_nodes[value]
 
     expressions: list[list[str]] = []
-    output_names = []
-    for convolution_row in range(convolution_rows):
-        input_offset = convolution_row * convolution_stride
-        for filter_lane in range(filter_lanes):
-            terms = []
-            coefficients = [0] * input_rows
-            for kernel_row in range(kernel_rows):
-                coefficient = _centered_code(
-                    weight_codes[kernel_row][filter_lane], modulus
-                )
-                input_row = input_offset + kernel_row
-                coefficients[input_row] = coefficient
-                if coefficient != 0:
-                    product_uses += 1
-                    terms.append(product(input_ids[input_row], coefficient))
-            bias = _centered_code(aligned_bias_codes[filter_lane], modulus)
-            if bias or not terms:
-                terms.append(constant(bias))
-            expressions.append(terms)
-            output_names.append(f"y{convolution_row}_f{filter_lane}")
-            reference.append((*coefficients, bias))
+    for _, coefficients, bias in outputs:
+        terms = [product(input_ids[index], coefficient) for index, coefficient in coefficients.items()]
+        if bias or not terms:
+            terms.append(constant(bias))
+        expressions.append(terms)
 
     cse_ordinal = 0
     while True:
@@ -838,7 +927,7 @@ def _analyze_csd_supertile(
             terms.pop(right_index)
             terms.append(shared)
 
-    for output_name, terms in zip(output_names, expressions):
+    for output_name, terms in zip((name for name, _, _ in outputs), expressions):
         if balanced:
             level = 0
             while len(terms) > 1:
@@ -852,59 +941,18 @@ def _analyze_csd_supertile(
             )
         output_ids.append(accumulator)
 
-    graph = AffineGraph(input_ids, tuple(nodes), tuple(output_ids), modulus)
-    proof = prove_equivalent(graph, tuple(reference))
-    operations = ("shift", "add", "subtract", "negate", "constant", "multiply")
-    operation_counts = {
-        operation: sum(node.operation == operation for node in graph.nodes)
-        for operation in operations
-    }
-    depths = {input_id: 0 for input_id in graph.input_ids}
-    fanout = {input_id: 0 for input_id in graph.input_ids}
-    for node in graph.nodes:
-        depths[node.id] = (
-            0 if node.operation == "constant" else 1 + max(depths[i] for i in node.inputs)
-        )
-        fanout.setdefault(node.id, 0)
-        for input_id in node.inputs:
-            fanout[input_id] = fanout.get(input_id, 0) + 1
-    for output_id in graph.output_ids:
-        fanout[output_id] = fanout.get(output_id, 0) + 1
-    summary = {
-        "input_rows": input_rows,
-        "convolution_rows": convolution_rows,
-        "filter_lanes": filter_lanes,
-        "output_values": len(output_ids),
-        "shift_nodes": operation_counts["shift"],
-        "add_nodes": operation_counts["add"],
-        "subtract_nodes": operation_counts["subtract"],
-        "negate_nodes": operation_counts["negate"],
-        "constant_nodes": operation_counts["constant"],
-        "depth": max(depths[output_id] for output_id in graph.output_ids),
-        "max_fanout": max(fanout.values()),
-        "shared_product_uses": product_uses - len(product_nodes),
-        "shared_pair_uses": shared_pair_uses,
-    }
-    if dsp_product_budget:
-        summary.update(
-            {
-                "multiply_nodes": operation_counts["multiply"],
-                "dsp_product_budget": dsp_product_budget,
-                "dsp_product_uses": sum(
-                    product_demands[product] for product in dsp_products
-                ),
-            }
-        )
-    return graph, proof, MappingProxyType(summary)
+    return nodes, output_ids, shared_pair_uses
 
 
 def analyze_constant_matrix(*, weight_codes, aligned_bias_codes, modulus,
-                            dsp_product_budget=0, row_offset=0, output_rows=1):
+                            dsp_product_budget=0, row_offset=0, output_rows=1,
+                            policy_version=DIGIT_SHARING, input_bits=16):
     """Reuse PHARA's shared arithmetic and proof for a flattened channel matrix."""
     graph, proof, summary = _analyze_csd_supertile(
         weight_codes=weight_codes, aligned_bias_codes=aligned_bias_codes,
         convolution_stride=row_offset, modulus=modulus,
         dsp_product_budget=dsp_product_budget, convolution_rows=output_rows, balanced=True,
+        policy_version=policy_version, input_bits=input_bits,
     )
     return HybridSupertileAnalysis(graph, proof, summary)
 
