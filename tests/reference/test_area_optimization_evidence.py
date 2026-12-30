@@ -61,6 +61,8 @@ def test_the_binding_rule_agrees_with_every_measured_packing():
 
 @pytest.fixture(scope="module")
 def predicted():
+    if not MODEL_17.exists():
+        pytest.skip("the trained models are part of the repository, not of the source package")
     report = analyze(MODEL_17, {"HLS": {"Part": "xcku5p-ffvb676-2-e", "ClockPeriod": 5}, "Optimization": {"TargetII": 90}}).to_dict()
     search = report["resolved_design"]["optimization_search"]
     return next(item for item in search["candidates"] if item["id"] == search["selected_candidate"])["resources"]["values"]

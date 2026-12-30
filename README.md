@@ -2,20 +2,27 @@
 # RAVEL
 
 RAVEL (Rate-Aware Vectorized Engine for Low-latency) generates a specialized,
-hls4ml-compatible FPGA inference project. Aria 1.8.0 supports a chain of
+hls4ml-compatible FPGA inference project. Aria 1.9 supports a chain of
 temporal blocks followed by Flatten and a Dense head. A block is a convolution
 with an optional ReLU and an optional MaxPool; the head has one output and may
 have one hidden layer. Up to two pooled blocks and one block without a pool are
 qualified, which includes a depthwise-separable second layer. RAVEL composes
 PHARA or a wide first-convolution stage, qualified channel-mixing implementations,
 lossless stream bridges, and its packed Dense stages.
-[Aria 1.8.0](docs/design/aria-1.8.0-block-forms.md) adds these block and head
-forms and derives the P8 row schedule from the extracted kernel, stride, and pool.
-[Aria 1.7.2](docs/design/aria-1.7.2-optimization.md) searches shared arithmetic and
-finite reuse across the convolutions, with an optional per-core II target.
+
+- **Aria 1.9** accepts fixed-point quantizers of any rounding, saturation, and
+  signedness, plans shapes and widths outside the measured range with a warning,
+  and reduces the LUTs of the two models measured below by 36% and 44%.
+- **Aria 1.8.2** shares one multiplier between two products of the hidden Dense
+  and widens the calibrated search.
+- **Aria 1.8.0** adds these block and head forms and derives the P8 row schedule
+  from the extracted kernel, stride, and pool.
+- **Aria 1.7.2** searches shared arithmetic and finite reuse across the
+  convolutions, with an optional per-core II target.
+
 New conversions default to P8/D4. P2 and P4 remain available through explicit
-configuration. [Compatibility](docs/compatibility.md) describes the supported
-geometry and [architecture](docs/architecture.md) describes the typed planner.
+configuration. `ravel.analyze` reports whether a model is supported and gives the
+reason when it is not.
 
 The performance figures below describe the historical single-convolution
 reference model; they are not throughput promises for other architectures.
@@ -63,7 +70,7 @@ of raw input. Sixteen cores reach an estimated 20.1 GSa/s per channel and
 642 Gb/s, or 80.3 GB/s, while using 36.4% of LUTs, 14.2% of registers, 69.3% of
 DSPs, and 8.3% of BRAM tiles.
 
-The [Aria 1.6.0 PHARA qualification snapshot](references/qualification/aria_1_6_0_phara/README.md)
+The [Aria 1.6.0 PHARA qualification snapshot](https://github.com/albertc9/RAVEL/blob/main/references/qualification/aria_1_6_0_phara/README.md)
 records the source commit, three-model RTL CoSim results, arithmetic proofs,
 and canonical post-route measurements.
 
@@ -81,7 +88,7 @@ baseline measures II 3076 and latency 3091 cycles under the same full-reset
 settings. The exact legacy P2/D2 model retains its previous II, latency,
 resources, and routed slack.
 
-The [Aria 1.7 qualification snapshot](references/qualification/aria_1_7_0_multi_conv/README.md)
+The [Aria 1.7 qualification snapshot](https://github.com/albertc9/RAVEL/blob/main/references/qualification/aria_1_7_0_multi_conv/README.md)
 contains the measured resource tradeoff, a non-F12 two-block check, immutable
 source/report bindings, and reproduction commands. These results apply to those
 qualified models; board integration and model-accuracy evaluation are separate.
@@ -111,10 +118,30 @@ stage, the first of them measures II 1492. The last row shares one multiplier
 between two Dense products with a common input; without it the same model
 measures II 70 with 539 DSP.
 
-The [Aria 1.8 qualification snapshot](references/qualification/aria_1_8_0_separable/README.md)
+The [Aria 1.8 qualification snapshot](https://github.com/albertc9/RAVEL/blob/main/references/qualification/aria_1_8_0_separable/README.md)
 contains the remaining models, the calibration measurements, and the source and
 report bindings. These results apply to those models; board integration and
 model-accuracy evaluation are separate.
+
+## Aria 1.9 area optimizations
+
+Aria 1.9 shares pairs of signed digits in constant matrices, packs Dense products
+by their exact ranges, finishes values before the pool, and reuses the idle rows
+of a stride. The table compares two trained models (12x7 step 2, depthwise 7
+step 2, 1x1 to 16, Dense 32) with the same target, constraint, and evidence layers
+as the table above, at `TargetII=90`.
+
+| Model | II | Latency (cycles) | BRAM tile | DSP | registers | LUTs | WNS (ns) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Wider operands, before | 68 | 81 | 40.0 (8.33%) | 275 (15.08%) | 35677 (8.22%) | 53027 (24.44%) | +0.297 |
+| Wider operands, Aria 1.9 | 68 | 77 | 40.0 (8.33%) | 275 (15.08%) | 30228 (6.97%) | 34057 (15.70%) | +0.351 |
+| Narrow operands, before | 68 | 81 | 15.0 (3.13%) | 128 (7.02%) | 33235 (7.66%) | 51496 (23.74%) | +0.281 |
+| Narrow operands, Aria 1.9 | 68 | 77 | 22.0 (4.58%) | 148 (8.11%) | 24764 (5.71%) | 28963 (13.35%) | +0.496 |
+
+Without `TargetII` the search prefers speed and uses more resources. The
+[Aria 1.9 area qualification snapshot](https://github.com/albertc9/RAVEL/blob/main/references/qualification/aria_area_optimizations/README.md)
+contains the source and report bindings. These results apply to those models;
+board integration and model-accuracy evaluation are separate.
 
 ## Install
 
@@ -195,10 +222,10 @@ encrypted.
 
 ## Other Information
 
-See the executable [CNN-for-Arianna reference](references/cnn_for_arianna/README.md),
-[architecture](docs/architecture.md), [compatibility](docs/compatibility.md), and
-[project format](docs/project-format.md) for the full contracts. The
-[Aria 1.5.1 RTL evidence](references/qualification/aria_1_5_1_full_width/README.md)
+See the executable [CNN-for-Arianna reference](https://github.com/albertc9/RAVEL/blob/main/references/cnn_for_arianna/README.md).
+The [JSON schemas](https://github.com/albertc9/RAVEL/tree/main/src/ravel_hls/schemas) define the
+configuration, project manifest, parameter package, and qualification record. The
+[Aria 1.5.1 RTL evidence](https://github.com/albertc9/RAVEL/blob/main/references/qualification/aria_1_5_1_full_width/README.md)
 records the previous three-model subset.
 
 ## Our Project used RAVEL
@@ -229,4 +256,4 @@ Higher versions will focus primarily on expanding functionality and model suppor
   replication, and lane scheduling according to input rate, internal interval, latency, and FPGA resource constraints.
 
 ## License
-This project licensed under Apache-2.0. See [LICENSE](LICENSE).
+This project licensed under Apache-2.0. See [LICENSE](https://github.com/albertc9/RAVEL/blob/main/LICENSE).

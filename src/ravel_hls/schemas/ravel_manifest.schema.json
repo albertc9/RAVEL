@@ -38,7 +38,7 @@
       "properties": {
         "product": {"const": "RAVEL"},
         "generation": {"const": "Aria"},
-        "release": {"const": "1.9.0"},
+        "release": {"enum": ["1.9.0", "1.9.1"]},
         "package_version": {"type": "string"}
       }
     },
