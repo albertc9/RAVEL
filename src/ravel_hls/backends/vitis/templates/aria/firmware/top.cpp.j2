@@ -7,7 +7,7 @@
 {% endif %}
 
 void {{ project_name }}(
-    hls::stream<{{ input_wide_type }}> &{{ input_name }},
+    hls::stream<{{ input_port_type }}> &{{ input_name }},
     hls::stream<{{ output_type }}> &{{ output_name }}
 ) {
     #pragma HLS INTERFACE axis port={{ input_name }},{{ output_name }}
@@ -26,7 +26,11 @@ void {{ project_name }}(
     }
 #endif
 
-{% if not phara %}    hls::stream<{{ conv_wide_type }}> {{ conv_stream }}("{{ conv_stream }}");
+{% if input_conversion %}    hls::stream<{{ input_wide_type }}> {{ input_stream }}("{{ input_stream }}");
+    #pragma HLS STREAM variable={{ input_stream }} depth=4
+    #pragma HLS BIND_STORAGE variable={{ input_stream }} type=fifo impl=srl
+
+{% endif %}{% if not phara %}    hls::stream<{{ conv_wide_type }}> {{ conv_stream }}("{{ conv_stream }}");
     #pragma HLS STREAM variable={{ conv_stream }} depth=4
     #pragma HLS BIND_STORAGE variable={{ conv_stream }} type=fifo impl=srl
 
@@ -45,12 +49,13 @@ void {{ project_name }}(
     #pragma HLS BIND_STORAGE variable={{ dense_packed.name }} type=rom_1p impl=bram
 {% endif %}
 
-{% if phara %}    nnet::{{ phara_function }}<
+{% if input_conversion %}    nnet::convert_input<{{ input_port_type }}, {{ input_wide_type }}, {{ input_conversion.words }}>({{ input_name }}, {{ input_stream }});
+{% endif %}{% if phara %}    nnet::{{ phara_function }}<
         {{ input_wide_type }}, {{ conv_wide_type }}, {{ activation_wide_type }},
         {{ pool_wide_type }}, {{ conv_config }}, {{ pool_config }}>(
-        {{ input_name }}, {{ pool_stream }}, {{ conv_weight.name }}, {{ conv_bias.name }});
+        {{ input_stream }}, {{ pool_stream }}, {{ conv_weight.name }}, {{ conv_bias.name }});
 {% else %}    nnet::{{ first_conv_function }}<{{ input_wide_type }}, {{ conv_wide_type }}, {{ conv_config }}>(
-        {{ input_name }}, {{ conv_stream }}, {{ conv_weight.name }}, {{ conv_bias.name }});
+        {{ input_stream }}, {{ conv_stream }}, {{ conv_weight.name }}, {{ conv_bias.name }});
     nnet::relu<{{ conv_wide_type }}, {{ activation_wide_type }}, {{ activation_config }}>(
         {{ conv_stream }}, {{ activation_stream }});
     nnet::maxpool2d_wide_nonoverlap_cl<{{ activation_wide_type }}, {{ pool_wide_type }}, {{ pool_config }}>(

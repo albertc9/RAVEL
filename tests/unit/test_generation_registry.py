@@ -46,6 +46,10 @@ def test_aria_generation_declares_its_complete_builtin_extension_boundary() -> N
     assert generation.passes[1].version == 2
 
 
+def test_released_generations_of_the_current_manifest_schema_stay_refreshable() -> None:
+    assert builtin_generation("aria", "1.9.0").identity == {"id": "aria", "version": "1.9.0"}
+
+
 def test_builtin_generation_registry_is_immutable_and_closed() -> None:
     generation = builtin_generation("aria", "1.7.0")
 

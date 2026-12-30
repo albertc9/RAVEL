@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -13,7 +14,7 @@ import uuid
 
 import numpy as np
 
-from .identity import ARIA_VERSION
+from .identity import ARIA_VERSION, MANIFEST_SCHEMA_VERSION
 from .domain.graph import NumericType
 from .verification.rtl_vectors import write_rtl_vectors
 
@@ -41,8 +42,10 @@ from .verification.equivalence import (
     require_bit_exact,
     require_source_consistency,
 )
-from .verification.corpora import prepare_corpora
+from .verification.corpora import prepare_corpora, quantize
 from .verification.boundaries import capture_boundaries, compare_boundaries
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def convert(
@@ -82,9 +85,12 @@ def _convert_analyzed_model(
     if not analyzed.analysis.applicable:
         messages = [finding["message"] for finding in analyzed.analysis.findings]
         raise CompatibilityError("; ".join(messages), findings=analyzed.analysis.to_dict()["applicability"]["findings"])
+    report = analyzed.analysis.to_dict()
+    for warning in report.get("optimization_search", {}).get("warnings", ()):
+        _LOGGER.warning("%s", warning["message"])
     return _publish_analyzed_graph(
         graph=analyzed.graph,
-        analysis_report=analyzed.analysis.to_dict(),
+        analysis_report=report,
         parameter_payload=analyzed.parameter_payload,
         output_dir=output_dir,
         config=config,
@@ -130,6 +136,7 @@ def _publish_analyzed_graph(
                 "IOType": hls.get("IOType", "io_stream"),
                 "Part": hls.get("Part"),
                 "ClockPeriod": hls.get("ClockPeriod"),
+                "InputPrecision": hls.get("InputPrecision"),
                 "Config": deepcopy(graph_config["HLSConfig"]),
             },
             "Optimization": dict(config.get("Optimization", {})),
@@ -162,9 +169,9 @@ def refresh(
     from .analysis.model import _analyze_model, analyze
 
     project_view = project if isinstance(project, RavelProject) else open_project(project)
-    if project_view.manifest.get("schema_version") not in {5, 6, 7, 8, 9}:
+    if project_view.manifest.get("schema_version") not in range(5, MANIFEST_SCHEMA_VERSION + 1):
         raise CompatibilityError(
-            "PHARA refresh requires a a schema-v5 through schema-v8 generated project"
+            f"PHARA refresh requires a schema-v5 through schema-v{MANIFEST_SCHEMA_VERSION} generated project"
         )
     if isinstance(model_or_parameters, Parameters):
         config = _refresh_configuration(project_view)
@@ -241,6 +248,7 @@ def _refresh_configuration(project: RavelProject) -> dict[str, Any]:
             "IOType": hls["IOType"],
             "Part": hls.get("Part"),
             "ClockPeriod": hls.get("ClockPeriod"),
+            "InputPrecision": hls.get("InputPrecision"),
         },
         "Optimization": recorded["Optimization"],
         "Verification": recorded["Verification"],
@@ -370,13 +378,20 @@ def _generate_project(
         mutable_hls_config["OutputDir"] = str(staging_path)
         hls_model.write()
         verification_mode = ravel_config["Verification"]["Mode"]
+        # With a fixed core input type the clean baseline receives what the core's
+        # input stage has to produce; without one both receive the same values.
+        facts = model_analysis["model_facts"]
+        conversion = model_analysis["resolved_design"]["rendering"].get("input_conversion")
+        input_numeric = conversion["source"] if conversion else facts["operations"][0]["outputs"][0]["numeric_type"]
+        output_numeric = facts["operations"][-1]["outputs"][0]["numeric_type"]
+        model_input = (lambda values: quantize(values, conversion["target"])) if conversion else (lambda values: values)
         stimuli = None
         stimuli_record = None
         baseline_predictions = None
         verification_unavailable = None
         corpora = ()
         if verification_mode != "disabled":
-            corpora = prepare_corpora(ravel_config, verification_inputs, model_analysis["model_facts"])
+            corpora = prepare_corpora(ravel_config, verification_inputs, facts, input_numeric)
             stimuli = np.concatenate([corpus.inputs for corpus in corpora])
             stimuli_record = corpora[0].record
             verification_unavailable = _verification_unavailable_reason(
@@ -385,7 +400,7 @@ def _generate_project(
             if verification_unavailable is None:
                 baseline_predictions = predict_baseline(
                     hls_model,
-                    stimuli,
+                    model_input(stimuli),
                     dependency_report.get("compiler", {}).get("command"),
                 )
             else:
@@ -408,7 +423,7 @@ def _generate_project(
         )
         baseline_boundaries = None
         if baseline_predictions is not None and "stages" in model_analysis["resolved_design"]:
-            baseline_boundaries = capture_boundaries(staging_path, project_name, model_analysis["resolved_design"], model_analysis["model_facts"], corpora[0].inputs, dependency_report.get("compiler", {}).get("command"), baseline=True)
+            baseline_boundaries = capture_boundaries(staging_path, project_name, model_analysis["resolved_design"], facts, model_input(corpora[0].inputs), dependency_report.get("compiler", {}).get("command"), baseline=True)
         ownership = SourceOwnership(staging_path)
         source_steps = binding.render(
             staging_path,
@@ -443,20 +458,17 @@ def _generate_project(
                 stimuli,
                 dependency_report.get("compiler", {}).get("command"),
             )
-            output_numeric = model_analysis["model_facts"]["operations"][-1]["outputs"][0]["numeric_type"]
             require_bit_exact(baseline_predictions, optimized_predictions, output_numeric)
             verification_report["transformation_equivalence"] = "passed"
             if baseline_boundaries is not None:
-                observed_boundaries = capture_boundaries(staging_path, project_name, model_analysis["resolved_design"], model_analysis["model_facts"], corpora[0].inputs, dependency_report.get("compiler", {}).get("command"), baseline=False)
+                observed_boundaries = capture_boundaries(staging_path, project_name, model_analysis["resolved_design"], facts, corpora[0].inputs, dependency_report.get("compiler", {}).get("command"), baseline=False)
                 verification_report["stage_boundaries"] = compare_boundaries(baseline_boundaries, observed_boundaries)
             if source_consistency_available:
                 source_consistency = require_source_consistency(
                     hls_config.get("KerasModel"),
                     stimuli,
                     baseline_predictions,
-                    model_analysis["model_facts"]["operations"][-1]["outputs"][0][
-                        "numeric_type"
-                    ],
+                    output_numeric,
                 )
                 verification_report["source_conversion_consistency"] = "passed"
                 verification_report["source_conversion_report"] = source_consistency
@@ -467,7 +479,6 @@ def _generate_project(
                 if fidelity is not None:
                     verification_report["model_fidelity"] = "reported"
                     verification_report["model_fidelity_report"] = fidelity
-            input_numeric = model_analysis["model_facts"]["operations"][0]["outputs"][0]["numeric_type"]
             verification_report["rtl_reference"] = write_rtl_vectors(
                 staging_path / "tb_data", corpora[0].inputs, baseline_predictions[:len(corpora[0].inputs)],
                 NumericType(**input_numeric), NumericType(**output_numeric), implementation_plan["values_per_input_word"])
@@ -513,7 +524,7 @@ def _generate_project(
             implementation_plan=implementation_plan,
             pass_records=pass_records,
             verification_report=verification_report,
-            interface_contract=_interface_contract(layers, implementation_plan),
+            interface_contract=_interface_contract(layers, implementation_plan, input_numeric, output_numeric),
             model_analysis=dict(model_analysis),
             source_ownership=ownership.verify(),
         )
@@ -631,16 +642,12 @@ def _normalized_hls_config(hls_config: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _interface_contract(
-    layers: list[Any], implementation_plan: Mapping[str, Any]
+    layers: list[Any], implementation_plan: Mapping[str, Any],
+    input_numeric: Mapping[str, Any], output_numeric: Mapping[str, Any],
 ) -> dict[str, Any]:
     input_variable = layers[0].get_output_variable()
     output_variable = layers[-1].get_output_variable()
-    input_precision = input_variable.type.precision
-    output_precision = output_variable.type.precision
-    input_width = getattr(input_precision, "width", None)
-    output_width = getattr(output_precision, "width", None)
-    if not isinstance(input_width, int) or not isinstance(output_width, int):
-        raise ProjectGenerationError("Unable to resolve Aria interface precision widths")
+    input_width, output_width = input_numeric["width"], output_numeric["width"]
     input_slot_width = max(8, 1 << (input_width - 1).bit_length())
     output_slot_width = max(8, 1 << (output_width - 1).bit_length())
     input_shape = [
@@ -668,6 +675,8 @@ def _interface_contract(
             "output_words_per_inference": 1,
             "input_scalar_bits": input_width,
             "output_scalar_bits": output_width,
+            "input_type": dict(input_numeric),
+            "output_type": dict(output_numeric),
             "ordering": "row-major; time before channel",
             "protocol": "axis",
             "block_control": "ap_ctrl_hs",

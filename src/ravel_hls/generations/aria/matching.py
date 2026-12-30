@@ -34,10 +34,10 @@ def match_hgq_conv_pool_dense(
         if observed != count:
             findings.append({"code": "family.provenance.hgq2", "severity": "error",
                              "operation_id": None, "message": "Temporal family requires HGQ2 convolution and Dense origins"})
-    for contract in provenance["quantizer_contracts"]:
-        if (contract["q_type"], contract["rounding"], contract["overflow"], contract["heterogeneous_axis"]) != ("kif", "RND", "SAT_SYM", []):
-            findings.append({"code": "family.numeric.quantizer", "severity": "error",
-                             "operation_id": None, "message": "Aria requires tensor-wide HGQ2 KIF/RND/SAT_SYM quantization"})
+    for operation in facts["operations"]:
+        if any(item["numeric_type"]["kind"] != "fixed" for item in (*operation["outputs"], *operation["parameters"])):
+            findings.append({"code": "family.numeric.type", "severity": "error", "operation_id": operation["id"],
+                             "message": f"{operation['id']} must use fixed-point types"})
     if findings:
         return None, {"status": "unsupported", "findings": findings}
     family_id = "hgq-conv-pool-dense" if len(chain.blocks) == 1 and not chain.tail else "hgq-temporal-block-chain"

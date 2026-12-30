@@ -1,0 +1,129 @@
+{
+  "completed_samples": 91,
+  "consecutive_samples": 88,
+  "input_gap_cycles": 420,
+  "interfaces": {
+    "hls_stream_interface": {
+      "block_control": "ap_ctrl_hs",
+      "channels_per_row": 4,
+      "input_rows_per_word": 8,
+      "input_scalar_bits": 11,
+      "input_type": {
+        "integer": 5,
+        "kind": "fixed",
+        "rounding": "RND",
+        "saturation": "SAT_SYM",
+        "saturation_bits": 0,
+        "signed": true,
+        "width": 11
+      },
+      "input_words_per_inference": 32,
+      "optional_axis_sidebands": [],
+      "ordering": "row-major; time before channel",
+      "output_scalar_bits": 23,
+      "output_type": {
+        "integer": 11,
+        "kind": "fixed",
+        "rounding": "TRN",
+        "saturation": "WRAP",
+        "saturation_bits": 0,
+        "signed": true,
+        "width": 23
+      },
+      "output_words_per_inference": 1,
+      "protocol": "axis",
+      "values_per_input_word": 32
+    },
+    "logical_model_interface": {
+      "input_shape": [
+        256,
+        4,
+        1
+      ],
+      "output_shape": [
+        1
+      ]
+    },
+    "rtl_interface": {
+      "expected": {
+        "input_scalar_bits": 11,
+        "input_tdata_bits": 512,
+        "input_tdata_port": "waveform_TDATA",
+        "output_scalar_bits": 23,
+        "output_tdata_bits": 32,
+        "output_tdata_port": "layer17_out_TDATA",
+        "qualification_profile": "hls4ml-1.2.0-vitis-2023.2-axis-packing-v1"
+      },
+      "measured": null
+    }
+  },
+  "log_sha256": "44efd4a56e41f7b4e9fd0bab861a32846f9012497ab2db1d891d02543740ba92",
+  "manifest_sha256": "c03c97fb3aefadb21605068b33fe6a5efe85a273c0409f2d8ccfbff4cd74ed66",
+  "output_stall_cycles": 75,
+  "reset_aborts": 1,
+  "reset_between_epochs": 1,
+  "rtl_files": {
+    "area2_m17_t90.v": "d4c3a4a6eeadbcadc64f03e4fef6cc2ddc2c49c82e76b15c758a75c6d1a1652a",
+    "area2_m17_t90_dense_array_ap_fixed_32u_array_ap_fixed_23_11_5_3_0_1u_config17_s.v": "26a69cfc4b7bfe30c967d84b7d10974550c480e538804e01eb03ac3763527d96",
+    "area2_m17_t90_dense_latency_wrapper_ap_fixed_ap_fixed_23_11_5_3_0_config17_s.v": "a16860cd5be4e8a1b7f86d1e435452396d387c36a092ecac8ccb9fb16494067d",
+    "area2_m17_t90_dense_matrix_packed_stream_Pipeline_DenseMatrix.v": "772ac367d89824d7c2ab1d6569ac91f3426fe6e639f2ae63e37977f45bba7d9c",
+    "area2_m17_t90_dense_matrix_packed_stream_Pipeline_DenseMatrix_p_ZL16w14_ravel_matrix_0_ROM_bkb.v": "5c80a7b1fcb9abe3714f0a8d985a90b5078c6f48f09ce166bb025a4a79c2e990",
+    "area2_m17_t90_dense_matrix_packed_stream_Pipeline_DenseMatrix_p_ZL16w14_ravel_matrix_1_ROM_cud.v": "58dcca849e981828ea85d2bceeaf73ae6e51b25e915671c4cb8532d88ad0571a",
+    "area2_m17_t90_dense_matrix_packed_stream_Pipeline_DenseMatrix_p_ZL16w14_ravel_matrix_2_ROM_dEe.v": "df0f78d72fb811157bd657d208a83b8636771bbfafb66ccd1ee25eee5e9e5127",
+    "area2_m17_t90_dense_matrix_packed_stream_Pipeline_DenseMatrix_p_ZL16w14_ravel_matrix_3_ROM_eOg.v": "5d3457e435f5468e361c06f8a57f57406556cd2bca3c1da6aa585dbdbd9f1246",
+    "area2_m17_t90_dense_matrix_packed_stream_Pipeline_DenseMatrix_p_ZL16w14_ravel_matrix_4_ROM_fYi.v": "9377ec54a0b41eb0854afe2b973f510e18e75c2fb51a0a6029cdc80d3f21f1ab",
+    "area2_m17_t90_dense_matrix_packed_stream_Pipeline_DenseMatrix_p_ZL16w14_ravel_matrix_5_ROM_g8j.v": "69cb77150a708e2897b6221e025a4e5abd834bce31b9da3c763facbe3814d87e",
+    "area2_m17_t90_dense_matrix_packed_stream_Pipeline_DenseMatrix_p_ZL16w14_ravel_matrix_6_ROM_hbi.v": "c513c0b86e0d501defa5e5487b77b04941e6ef640b9a595a722cea3571153637",
+    "area2_m17_t90_dense_matrix_packed_stream_Pipeline_DenseMatrix_p_ZL16w14_ravel_matrix_7_ROM_ibs.v": "05cd9674fe0b78c62f91962df76ab8af386bab58df62e12cdfc50552b5e0a23a",
+    "area2_m17_t90_dense_matrix_packed_stream_array_array_config14_w14_ravel_matrix_form_s.v": "853f883e04d1e67df78266c9bf2257c0fd99670244ac62804d16b3519e7df622",
+    "area2_m17_t90_fifo_w384_d4_A.v": "65e907989312b4958fe13ef3bbf1692368454521cc0af4d3ba3c5b610a5e96bd",
+    "area2_m17_t90_fifo_w528_d4_A.v": "daa9a5a46e6a3a9cf60fdc93960fb9548b9a3fccb7d647e65f14c2e6688fa639",
+    "area2_m17_t90_fifo_w576_d4_A.v": "b88857066b101259502439e4360070982a7ab5ce8dea66ae41384ee4aae3ceb0",
+    "area2_m17_t90_fifo_w640_d4_A.v": "ea3c7553d44dea666721b95a89550952a68867c9402bcd0a3499cdb98cc1a380",
+    "area2_m17_t90_fifo_w704_d4_A.v": "5bf1eee17e82049a0eee287604f67364389d25e0c086417153c9e88d5b3b4048",
+    "area2_m17_t90_finished_pool_array_ap_fixed_11_5_0_2_0_64u_config11_4u_s.v": "0acc5779bbcd196e1fb3977ff9b24911a65a61fb71152a95902eaa56e2846afe",
+    "area2_m17_t90_flow_control_loop_pipe.v": "a4a7ace45a0ac8ef64af52fa3a84302bafff1508aa6ff9a2727b40893dddfec6",
+    "area2_m17_t90_flow_control_loop_pipe_sequential_init.v": "050403c4a85fd353776258b9a764b44c3ecf5da2be36caf040c5ac5ace50642b",
+    "area2_m17_t90_frp_fifoout.v": "a33ed1cfe87e06e5a6b2d993eeb378dab69c89de143d0fb8ea5ab70c8c9548fa",
+    "area2_m17_t90_frp_pipeline_valid.v": "170efbbb858f2102e5c8a6e73880d766c5d99a7627cdb7446a5ae59af37c3ae8",
+    "area2_m17_t90_interleaved_conv_array_array_config7_4u_ravel_matrix_conv2d_1_2u_s.v": "4ea2034b51dfeaafac65af3554cd3bcf15d3d3b1499f170ee49d2e4a4bcf9829",
+    "area2_m17_t90_mac_muladd_25s_10ns_36s_36_1_1.v": "3baa399d803c7fbedf06de0d93804c6e37fa7cf56c3e1a6b639b175814901f4c",
+    "area2_m17_t90_mac_muladd_26s_10ns_36ns_37_1_1.v": "5c362bc09d3a5449184f4eabf893421d71809c15ab3680e65a9035a8acbe18c1",
+    "area2_m17_t90_mac_muladd_27s_10ns_36ns_37_1_1.v": "e3bde941f79d41e39a34f6701c762a26ab1c9194fd8b68ff086ddbbb89958c25",
+    "area2_m17_t90_mac_muladd_27s_10ns_37ns_37_1_1.v": "8222c3015b45de4f1e19abce6bb073fdc3b7477f500d0e4eb41da9776332c118",
+    "area2_m17_t90_mac_muladd_27s_10ns_37s_37_1_1.v": "f9a8ae09a5360c2a220baa2c02ca60f6f634adbaa574b72649f7a1366df169a7",
+    "area2_m17_t90_mul_12s_5s_17_1_1.v": "d3d37c07e14f3f449a22d49054096dcede679ed04307cf907f1fd9a4e521a0f2",
+    "area2_m17_t90_mul_12s_6s_17_1_1.v": "b2fdae240638406d056a87f7b2dedcaaf8522a7b4354726803320a9e52d12c7c",
+    "area2_m17_t90_mul_12s_6s_18_1_1.v": "9657d2bc83b3e980fa41c680043f3c4b92b32b4d9dd3d53a4fc524be025c4956",
+    "area2_m17_t90_mul_12s_7ns_19_1_1.v": "1ddd3c99cd471d747076bcb789f80b0e8342ff6fd3f10d1466bf3ba810f37231",
+    "area2_m17_t90_mul_12s_7s_18_1_1.v": "8951f56b01b9ed73514f76041bd9897cdf2d285e19be5c285663195d49e59cb6",
+    "area2_m17_t90_mul_12s_7s_19_1_1.v": "c0fde13f34f5fde5835a2a31306d2b2400e14ceb11a092ec8d0fbdc90054ad8a",
+    "area2_m17_t90_mul_12s_8ns_20_1_1.v": "e27afc961f70c91e071dfa055521d77a21101b7b243da74bc77143a833914d06",
+    "area2_m17_t90_mul_13s_6s_18_1_1.v": "e9694dd71a2a34d6d148fd0a660baea49cd6c4f3f748f62e84f92eec318cfc24",
+    "area2_m17_t90_phara_pool_aligned_hybrid_p8_scheduled_cl.v": "f5e4fc9f65dce53f047ad3f2521301231c5d104b46e5c09aca291f932d5e5aca",
+    "area2_m17_t90_regslice_both.v": "b5ea69c25b4bc6e474a0bf803cfe8ffe1e4856b6c1ee5cb7f7df0757fdc03f7c",
+    "area2_m17_t90_relu_array_ap_fixed_32u_array_ap_fixed_12_6_0_2_0_32u_relu_config15_s.v": "988ecae8a0d684ef4d71d478aabe9fcfa0c6674833d1b32ed583a3f95b52bd76",
+    "area2_m17_t90_shared_conv_array_array_config18_4u_ravel_matrix_conv2d_2_2u_s.v": "da680d19a75eb13e05a5cbb6b0e0fa7131223ab9455c6ee4cdf97a01176d28a3",
+    "area2_m17_t90_sparsemux_9_2_11_1_1.v": "cfdadabbed9495f881e342dc5a312cf6934167a140a8ad0e9becfdb626605ed2",
+    "area2_m17_t90_sparsemux_9_2_25_1_1.v": "ea4029106cb3ce0344fab0399d6c69c05c5c78d1307ba0d1b23e75e211993254",
+    "area2_m17_t90_start_for_dense_array_ap_fixed_32u_array_ap_fixed_23_11_5_3_0_1u_config17_U0.v": "71d934767e04104289622f2da45cf0d8fe980fe4a33f384ff0729f9dda3c6202",
+    "area2_m17_t90_start_for_dense_matrix_packed_stream_array_array_config14_w14_ravel_matrix_fojbC.v": "458cc688bfece160dea36b840a2fb4adffa4a84335d8f7046bc0588dbd09b99d",
+    "area2_m17_t90_start_for_finished_pool_array_ap_fixed_11_5_0_2_0_64u_config11_4u_U0.v": "a4c441f94141512c2ee75eadc0d3b18be708dddc6dde72030ff559fbcc882b80",
+    "area2_m17_t90_start_for_interleaved_conv_array_array_config7_4u_ravel_matrix_conv2d_1_2u_U0.v": "c98629614e9d506991deba135815775aa04de2491bb350e8d4901c98441b169f",
+    "area2_m17_t90_start_for_relu_array_ap_fixed_32u_array_ap_fixed_12_6_0_2_0_32u_relu_config15kbM.v": "085a8e10bcdcc9e12070948884bc1c6e7c644cb8af2ba1751fc1cbd752ea509b",
+    "area2_m17_t90_start_for_shared_conv_array_array_config18_4u_ravel_matrix_conv2d_2_2u_U0.v": "716c0e9a3804245e06de53a6a96a500d8fbc69952dc98bf01018fb8a1afe827e"
+  },
+  "schema_version": 1,
+  "simulator": {
+    "name": "xsim",
+    "version": "Vivado Simulator v2023.2"
+  },
+  "source_closure_sha256": "4760752eeadfcbe7d78917002e31732a79104089e9b977042b3d29cdd82e143b",
+  "status": "passed",
+  "testbench_sha256": "35633ac761598438d42684fcf8178a1da83e0586be03b16eefa879827d2eec37",
+  "top": "area2_m17_t90",
+  "vector_files": {
+    "rtl_expected_words.hex": "dda3bfd84f9d431d4f8f3fcba33900a7526debef26a2ba7bf0bc64f4eca251ed",
+    "rtl_input_words.hex": "6d1a8cd54f09f2bfea182325dc4d43cf8b0e18aeec52837e0569067a0a332641"
+  }
+}

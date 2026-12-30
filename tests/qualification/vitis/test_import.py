@@ -575,6 +575,38 @@ def test_composed_reports_accept_a_function_reported_under_its_bare_name(tmp_pat
     assert record["stages"]["conv2d_0"]["functions"][0]["initiation_interval"] == 63
 
 
+@pytest.mark.parametrize("form,built,accepted", [
+    ("packing", 128, True), ("packing", 36, False), ("packing", 584, False),
+    # A product wider than one multiplier takes several.
+    (None, 128, True), (None, 36, False), (None, 256, True),
+])
+def test_a_dense_stage_must_be_built_with_its_planned_multipliers(tmp_path, form, built, accepted):
+    project_path = tmp_path / "project"
+    _write_project(project_path, schema_version=6)
+    manifest_path = project_path / "ravel_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["resolved_design"] = {
+        "strategy": {"id": "aria-composed", "version": 1},
+        "stages": [{"operation_ids": ["dense_0"], "strategy": {"id": "aria-dense-matrix", "version": 1},
+                    "dense": {"multipliers": 128, **({form: {"id": "exact-range-fields"}} if form else {})}}],
+        "rendering": {},
+        "report_bindings": [{"stage_id": "dense_0", "functions": [{"name": "dense_matrix_packed_stream", "config": "config14"}]}],
+    }
+    manifest_path.write_text(json.dumps(manifest))
+    report_dir = tmp_path / "reports"
+    report_dir.mkdir()
+    (report_dir / "aria_top_csynth.xml").write_text(_CSYNTH_XML)
+    (report_dir / "dense_csynth.xml").write_text(_stage_wrapper_csynth_xml(
+        top="dense_matrix_packed_stream_array_config14_s", latency=64, interval=65).replace(
+        "</profile>", f"<AreaEstimates><Resources><DSP>{built}</DSP></Resources></AreaEstimates></profile>"))
+    if accepted:
+        record = Project.open(project_path).record(report_dir).to_dict()
+        assert record["stages"]["dense_0"]["multipliers"] == {"planned": 128, "synthesized": built}
+    else:
+        with pytest.raises(ProjectGenerationError, match=f"dense_0 128 multipliers, but Vitis built {built}"):
+            Project.open(project_path).record(report_dir)
+
+
 def test_ooc_measurements_are_bound_and_a_timing_miss_is_recorded_as_warning(tmp_path):
     project_path = tmp_path / "project"
     _write_project(project_path, schema_version=6)

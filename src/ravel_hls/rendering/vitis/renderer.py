@@ -78,11 +78,16 @@ def render_aria_project(
     pooling = rendering["operations"]["max_pool2d_0"]
     dense = rendering["operations"][rendering.get("output_operation", "dense_0")]
     streams = rendering["streams"]
+    conversion = rendering.get("input_conversion")
     context = {
         "project_name": project_name,
         "input_name": input_value["output_symbol"],
         "output_name": dense["output_symbol"],
+        "input_conversion": conversion,
+        # The type and stream at the port, and those the first stage reads.
+        "input_port_type": conversion["source_type"] if conversion else rendering["types"]["input_wide"],
         "input_wide_type": rendering["types"]["input_wide"],
+        "input_stream": conversion["stream"] if conversion else input_value["output_symbol"],
         "conv_wide_type": rendering["types"]["convolution_wide"],
         "activation_wide_type": rendering["types"]["activation_wide"],
         "pool_wide_type": rendering["types"]["pooling_wide"],
@@ -171,7 +176,10 @@ def _phara_affine_context(realization: Mapping[str, Any]) -> dict[str, Any]:
             *(node["id"] for node in graph["nodes"]),
         )
     }
+    lowering = realization.get("lowering", {})
     return {
+        "input_code_type": "ap_uint" if lowering.get("unsigned_input") else "ap_int",
+        "output_cast": bool(lowering.get("output_cast")),
         "accumulator_width": int(graph["modulus"]).bit_length() - 1,
         "input_ids": [identifiers[identifier] for identifier in graph["input_ids"]],
         "nodes": [

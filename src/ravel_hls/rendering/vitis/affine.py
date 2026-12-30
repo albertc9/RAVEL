@@ -47,7 +47,7 @@ namespace ravel {
 template<class IN, class OUT, class CONFIG, unsigned POSITIONS, class ARITHMETIC>
 void scheduled_affine_conv(hls::stream<IN>& input, hls::stream<OUT>& output) {
     typedef typename IN::value_type scalar;
-    typedef typename OUT::value_type result;
+    typedef convolution_output<CONFIG, typename OUT::value_type> written;
     typedef typename CONFIG::mult_config MULT;
     static scalar history[CONFIG::filt_height][CONFIG::in_width][CONFIG::n_chan];
     #pragma HLS ARRAY_PARTITION variable=history complete dim=0
@@ -81,7 +81,7 @@ AffineWords:
                 ARITHMETIC::template apply<scalar, MULT>(window[position], sums);
                 for(unsigned f=0; f<MULT::n_out; ++f) {
                     #pragma HLS UNROLL
-                    outgoing[position*CONFIG::n_filt+f]=nnet::cast<scalar,result,MULT>(sums[f]);
+                    outgoing[position*CONFIG::n_filt+f]=written::finish(nnet::cast<scalar, typename written::type, MULT>(sums[f]));
                 }
             }
             output.write(outgoing);
@@ -101,7 +101,7 @@ template<class IN, class OUT, class CONFIG, unsigned POSITIONS, class ARITHMETIC
 void shared_conv(hls::stream<IN>& input, hls::stream<OUT>& output) {
     static_assert(POSITIONS % REUSE == 0, "Reuse must divide position lanes");
     typedef typename IN::value_type scalar;
-    typedef typename OUT::value_type result;
+    typedef convolution_output<CONFIG, typename OUT::value_type> written;
     typedef typename CONFIG::mult_config MULT;
     const unsigned ENGINES = POSITIONS / REUSE;
     const unsigned STEPS = (CONFIG::in_height + CONFIG::out_height * (REUSE - 1)) * CONFIG::in_width / POSITIONS;
@@ -141,7 +141,7 @@ ReusePhases:
                 ARITHMETIC::template apply<scalar, MULT>(window[position], sums);
                 for(unsigned f=0; f<MULT::n_out; ++f) {
                     #pragma HLS UNROLL
-                    outgoing[position*CONFIG::n_filt+f]=nnet::cast<scalar,result,MULT>(sums[f]);
+                    outgoing[position*CONFIG::n_filt+f]=written::finish(nnet::cast<scalar, typename written::type, MULT>(sums[f]));
                 }
             }
             if(reuse_phase+1==REUSE) output.write(outgoing);
@@ -159,6 +159,101 @@ ReusePhases:
     }
 }
 
+// A strided convolution completes a window on some of its rows only. Its
+// engines finish the positions of that window in the rows that follow: phase p
+// reads the kept history p rows later, so no window has to be stored.
+template<class IN, class OUT, class CONFIG, unsigned POSITIONS, class ARITHMETIC, unsigned REUSE>
+void interleaved_conv(hls::stream<IN>& input, hls::stream<OUT>& output) {
+    static_assert(POSITIONS % REUSE == 0 && REUSE > 1 && REUSE <= CONFIG::stride_height, "The phases of a window end before the next one");
+    typedef typename IN::value_type scalar;
+    typedef convolution_output<CONFIG, typename OUT::value_type> written;
+    typedef typename CONFIG::mult_config MULT;
+    const unsigned ENGINES = POSITIONS / REUSE;
+    const unsigned KERNEL = CONFIG::filt_height;
+    const unsigned WORDS = CONFIG::in_width / POSITIONS;
+    const unsigned FOLLOWING = CONFIG::in_height - ((CONFIG::out_height - 1) * CONFIG::stride_height + KERNEL);
+    const unsigned ROWS = CONFIG::in_height + (REUSE - 1 > FOLLOWING ? REUSE - 1 - FOLLOWING : 0);
+    // The last accepted rows, oldest first.
+    static scalar history[KERNEL + REUSE - 2][CONFIG::in_width][CONFIG::n_chan];
+    typename OUT::value_type finished[WORDS][POSITIONS * CONFIG::n_filt];
+    #pragma HLS ARRAY_PARTITION variable=history complete dim=0
+    #pragma HLS ARRAY_PARTITION variable=finished complete dim=0
+    unsigned row = 0, word = 0, stride = 0, phase = REUSE;
+InterleavedRows:
+    for (unsigned step = 0; step < ROWS * WORDS; ++step) {
+        #pragma HLS PIPELINE II=1
+        if (word == 0) {
+            const bool complete = row + 1 >= KERNEL && stride == 0;
+            if (complete) phase = 0;
+            else if (phase < REUSE) ++phase;
+            if (row + 1 >= KERNEL) stride = stride + 1 == CONFIG::stride_height ? 0 : stride + 1;
+        }
+        IN incoming;
+        #pragma HLS ARRAY_PARTITION variable=incoming complete dim=0
+        if (row < CONFIG::in_height) incoming = input.read();
+        const unsigned column = word * POSITIONS;
+        scalar window[ENGINES][KERNEL * CONFIG::n_chan];
+        #pragma HLS ARRAY_PARTITION variable=window complete dim=0
+        for (unsigned engine = 0; engine < ENGINES; ++engine) {
+            #pragma HLS UNROLL
+            for (unsigned tap = 0; tap < KERNEL; ++tap) {
+                #pragma HLS UNROLL
+                for (unsigned channel = 0; channel < CONFIG::n_chan; ++channel) {
+                    #pragma HLS UNROLL
+                    scalar selected = 0;
+                    for (unsigned turn = 0; turn < REUSE; ++turn) {
+                        #pragma HLS UNROLL
+                        const unsigned position = turn * ENGINES + engine;
+                        const unsigned age = REUSE - 1 - turn + tap;
+                        const scalar value = age == KERNEL + REUSE - 2 ? incoming[position * CONFIG::n_chan + channel]
+                            : history[age == KERNEL + REUSE - 2 ? 0 : age][column + position][channel];
+                        if (turn == 0 || phase == turn) selected = value;
+                    }
+                    window[engine][tap * CONFIG::n_chan + channel] = selected;
+                }
+            }
+        }
+        OUT outgoing;
+        #pragma HLS ARRAY_PARTITION variable=outgoing complete dim=0
+        for (unsigned lane = 0; lane < POSITIONS * CONFIG::n_filt; ++lane) {
+            #pragma HLS UNROLL
+            outgoing[lane] = finished[word][lane];
+        }
+        for (unsigned engine = 0; engine < ENGINES; ++engine) {
+            #pragma HLS UNROLL
+            typename MULT::accum_t sums[MULT::n_out];
+            #pragma HLS ARRAY_PARTITION variable=sums complete dim=0
+            ARITHMETIC::template apply<scalar, MULT>(window[engine], sums);
+            for (unsigned f = 0; f < MULT::n_out; ++f) {
+                #pragma HLS UNROLL
+                const typename OUT::value_type value = written::finish(nnet::cast<scalar, typename written::type, MULT>(sums[f]));
+                for (unsigned turn = 0; turn < REUSE; ++turn) {
+                    #pragma HLS UNROLL
+                    const unsigned lane = (turn * ENGINES + engine) * CONFIG::n_filt + f;
+                    if (turn + 1 == REUSE) outgoing[lane] = value;
+                    else if (phase == turn) finished[word][lane] = value;
+                }
+            }
+        }
+        for (unsigned position = 0; position < POSITIONS; ++position) {
+            #pragma HLS UNROLL
+            for (unsigned channel = 0; channel < CONFIG::n_chan; ++channel) {
+                #pragma HLS UNROLL
+                for (unsigned age = 0; age + 1 < KERNEL + REUSE - 2; ++age) {
+                    #pragma HLS UNROLL
+                    history[age][column + position][channel] = history[age + 1][column + position][channel];
+                }
+                history[KERNEL + REUSE - 3][column + position][channel] = incoming[position * CONFIG::n_chan + channel];
+            }
+        }
+        if (phase + 1 == REUSE) output.write(outgoing);
+        if (word + 1 == WORDS) {
+            word = 0;
+            ++row;
+        } else ++word;
+    }
+}
+
 }
 '''
 
@@ -170,11 +265,18 @@ def emit_affine(stage, native, payload, current_symbol, current_type, stream, ob
                        calls, typedefs, convolution_call=affine_call)
 
 
+def convolution_function(stage):
+    """The function that runs the arithmetic of a constant-matrix stage."""
+    schedule = stage.get("arithmetic_schedule", {})
+    if schedule.get("id") == "interleaved-position-engines":
+        return "interleaved_conv"
+    return "shared_conv" if schedule.get("reuse_factor", 1) > 1 else "scheduled_affine_conv"
+
+
 def affine_call(stage, binding, payload, source_symbol, source_type, output_symbol, output_type):
     positions = stage["implementation"]["positions"]
-    reuse = stage.get("arithmetic_schedule", {}).get("reuse_factor", 1)
-    function = "scheduled_affine_conv" if reuse == 1 else "shared_conv"
+    function = convolution_function(stage)
     arguments = f"{source_type}, {output_type}, {binding['config_symbol']}, {positions}, ravel_matrix_{stage['operation_ids'][0]}"
-    if reuse != 1:
-        arguments += f", {reuse}"
+    if function != "scheduled_affine_conv":
+        arguments += f", {stage['arithmetic_schedule']['reuse_factor']}"
     return f"    ravel::{function}<{arguments}>({source_symbol}, {output_symbol});"

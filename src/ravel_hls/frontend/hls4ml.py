@@ -22,9 +22,26 @@ def _homogeneous_stream_quantizer_compatibility():
     from hls4ml.model.optimizer.passes.hgq_proxy_model import (
         FuseFixedPointQuantizer,
     )
+    from hls4ml.model.layers import Reshape, Transpose
     from hls4ml.model.types import FixedPrecisionType
 
     original_transform = ProcessFixedPointQuantizerLayer.transform
+    original_propagate = FuseFixedPointQuantizer.propagate
+    findings: list[dict[str, Any]] = []
+
+    def propagate(pass_instance, node, precision):
+        # A second quantizer replaces the type set by the first one, which is
+        # exact only when both are the same. Layout nodes pass the type on.
+        if (
+            node.attributes.get("_result_t_propagated", False)
+            and not isinstance(node, (Reshape, Transpose))
+            and node.get_output_variable().type.precision != precision
+        ):
+            findings.append(_numeric_finding(
+                "consecutive_quantizers", node.name,
+                f"Two different quantizers follow {node.name} without an operation between them; "
+                "use one of them, or give both the same type"))
+        return original_propagate(pass_instance, node, precision)
 
     def transform(pass_instance, graph, node):
         if (
@@ -49,10 +66,12 @@ def _homogeneous_stream_quantizer_compatibility():
 
     with _HLS4ML_CONVERSION_LOCK:
         ProcessFixedPointQuantizerLayer.transform = transform
+        FuseFixedPointQuantizer.propagate = propagate
         try:
-            yield
+            yield findings
         finally:
             ProcessFixedPointQuantizerLayer.transform = original_transform
+            FuseFixedPointQuantizer.propagate = original_propagate
 
 def _normalize_plain_relu_layers(model: Any) -> Any:
     """Express a plain Keras ReLU layer as a ReLU activation.
@@ -146,8 +165,53 @@ def _require_convertible_operations(model: Any) -> None:
         for layer in getattr(model, "layers", ())
         if isinstance(getattr(layer, "groups", 1), int) and getattr(layer, "groups", 1) != 1
     ]
+    _raise_findings(findings)
+
+
+def _raise_findings(findings: list[dict[str, Any]]) -> None:
     if findings:
         raise CompatibilityError("; ".join(finding["message"] for finding in findings), findings=findings)
+
+
+def _numeric_finding(code: str, layer: str, message: str) -> dict[str, Any]:
+    return {"code": f"frontend.numeric.{code}", "severity": "error", "operation_id": None,
+            "source_layer": layer, "message": message}
+
+
+def _quantizers(layer: Any) -> list[tuple[str, Any]]:
+    """Return the HGQ2 quantizers of a layer with the value each one applies to."""
+    if type(layer).__module__.startswith("hgq.quantizer"):
+        return [("activation", layer)]
+    if not type(layer).__module__.startswith("hgq.layers"):
+        return []
+    named = (("input", "_iq"), ("output", "_oq"), ("weight", "_kq"), ("bias", "_bq"))
+    return [(role, quantizer) for role, attribute in named
+            if hasattr(quantizer := getattr(layer, attribute, None), "quantizer")]
+
+
+def _require_convertible_quantizers(model: Any) -> None:
+    """Report quantizers that have no equivalent in a stream project of the pinned hls4ml.
+
+    Rounding, overflow, sign and parameterization become part of the converted
+    types. A weight may have its own width; a stream carries one type for all
+    elements of a tensor.
+    """
+    import numpy as np
+
+    findings = []
+    for layer in getattr(model, "layers", ()):
+        for role, quantizer in _quantizers(layer):
+            widths = getattr(quantizer.quantizer, "kif", None)
+            if widths is None or quantizer.scaler is not None or quantizer.affine is not None:
+                findings.append(_numeric_finding(
+                    "unsupported_quantizer", layer.name,
+                    f"The {role} quantizer of layer {layer.name} is not a plain fixed-point quantizer"))
+            elif role not in ("weight", "bias") and any(np.unique(np.asarray(item)).size != 1 for item in widths):
+                findings.append(_numeric_finding(
+                    "per_element_quantizer", layer.name,
+                    f"The {role} quantizer of layer {layer.name} has different widths for elements of one tensor; "
+                    "a stream project needs one width per tensor (heterogeneous_axis=())"))
+    _raise_findings(findings)
 
 
 def convert_model(model, hls_values):
@@ -171,6 +235,7 @@ def convert_model(model, hls_values):
     normalized_model = _normalize_plain_relu_layers(normalized_model)
     normalized_model = _normalize_grouped_convolutions(normalized_model)
     _require_convertible_operations(normalized_model)
+    _require_convertible_quantizers(normalized_model)
 
     frontend_provenance = _frontend_provenance(normalized_model)
 
@@ -191,8 +256,9 @@ def convert_model(model, hls_values):
             conversion["part"] = hls_values["Part"]
         if hls_values.get("ClockPeriod") is not None:
             conversion["clock_period"] = hls_values["ClockPeriod"]
-        with _homogeneous_stream_quantizer_compatibility():
+        with _homogeneous_stream_quantizer_compatibility() as findings:
             graph = hls4ml.converters.convert_from_keras_model(**conversion)
+        _raise_findings(findings)
     except RavelError:
         raise
     except Exception as error:

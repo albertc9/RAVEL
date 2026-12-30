@@ -134,10 +134,10 @@ def test_phara_da_reuses_csd_products_across_equal_filters() -> None:
         "subtract_nodes": 2,
         "negate_nodes": 0,
         "constant_nodes": 0,
-        "depth": 2,
+        "depth": 1,
         "max_fanout": 2,
         "shared_product_uses": 2,
-        "shared_pair_uses": 0,
+        "shared_pair_uses": 2,
     }
 
 

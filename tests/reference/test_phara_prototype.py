@@ -3,10 +3,13 @@ from pathlib import Path
 
 import numpy as np
 
+from ravel_hls import convert, refresh
 from ravel_hls.analysis.model import _analyze_model
 from ravel_hls.compatibility.legacy_design import _rendering_contract
 from ravel_hls.frontend.extraction import _native_rendering_contract
-from ravel_hls.analysis.phara import analyze_da_parameters, analyze_hybrid_parameters
+from ravel_hls.analysis.phara import (
+    DIGIT_SHARING, WHOLE_PRODUCT_SHARING, SharingPolicy, analyze_da_parameters, analyze_hybrid_parameters,
+)
 from ravel_hls.compatibility.dependencies import inspect_dependencies
 from ravel_hls.profiles.aria.plan import build_implementation_plan
 from ravel_hls.rendering.vitis import render_aria_project
@@ -210,7 +213,7 @@ def test_phara_p8_hybrid_affine_graph_cpp_is_bit_exact(
     resolved_design["coefficient_realization"] = analyze_hybrid_parameters(
         report["model_facts"],
         analyzed.parameter_payload,
-        dsp_product_budget=16,
+        sharing=SharingPolicy(DIGIT_SHARING, 16),
     )
     resolved_design["specialization"] = {
         "temporal_packing": 8,
@@ -238,3 +241,21 @@ def test_phara_p8_hybrid_affine_graph_cpp_is_bit_exact(
     assert "op=mul impl=dsp" in affine_source
     optimized = predict_optimized(project_path, inputs, compiler)
     require_bit_exact(baseline, optimized)
+
+
+def test_a_recorded_phara_graph_keeps_its_sharing_policy_on_refresh(tmp_path: Path, monkeypatch) -> None:
+    config = {
+        "HLS": {"Part": "xcku5p-ffvb676-2-e", "ClockPeriod": 5},
+        "Optimization": {"TemporalPacking": 8, "DenseParallelism": 4},
+        "Verification": {"Mode": "disabled"},
+    }
+    with monkeypatch.context() as earlier:
+        earlier.setattr("ravel_hls.planning.design.CURRENT_SHARING", SharingPolicy(WHOLE_PRODUCT_SHARING, 16))
+        project = convert(REFERENCE_MODEL, tmp_path / "earlier", config)
+    recorded = project.manifest["resolved_design"]["coefficient_realization"]
+    assert recorded["policy"]["version"] == 1
+
+    renewed = refresh(project, REFERENCE_MODEL)
+
+    assert renewed.manifest["resolved_design"]["coefficient_realization"] == recorded
+    assert renewed.manifest["architecture_envelope_sha256"] == project.manifest["architecture_envelope_sha256"]

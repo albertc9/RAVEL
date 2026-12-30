@@ -5,12 +5,21 @@ SOURCE = r'''#ifndef RAVEL_WINDOWS_H_
 #include "hls_stream.h"
 #include "nnet_mult.h"
 namespace ravel {
+// What a convolution writes: its own type, unless its stage finishes the
+// values of the following operations here and specializes this type.
+template<class CONFIG, class RESULT> struct convolution_output {
+    typedef RESULT type;
+    static RESULT finish(type value) {
+        #pragma HLS INLINE
+        return value;
+    }
+};
 template<class IN, class OUT, class CONFIG, unsigned POSITIONS>
 void scheduled_conv(hls::stream<IN>& input, hls::stream<OUT>& output,
                     typename CONFIG::weight_t weights[CONFIG::filt_height * CONFIG::n_chan * CONFIG::n_filt],
                     typename CONFIG::bias_t biases[CONFIG::n_filt]) {
     typedef typename IN::value_type scalar;
-    typedef typename OUT::value_type result;
+    typedef convolution_output<CONFIG, typename OUT::value_type> written;
     typedef typename CONFIG::mult_config MULT;
     static_assert(CONFIG::filt_width == 1 && CONFIG::stride_width == 1, "Temporal windows required");
     static_assert(CONFIG::in_width % POSITIONS == 0, "Positions must divide the row");
@@ -74,7 +83,7 @@ WindowWords:
                 }
                 for (unsigned f = 0; f < MULT::n_out; ++f) {
                     #pragma HLS UNROLL
-                    outgoing[position * CONFIG::n_filt + f] = nnet::cast<scalar, result, MULT>(sums[f]);
+                    outgoing[position * CONFIG::n_filt + f] = written::finish(nnet::cast<scalar, typename written::type, MULT>(sums[f]));
                 }
             }
             output.write(outgoing);
@@ -110,42 +119,98 @@ PoolWords:
         if ((row + 1) % CONFIG::pool_height == 0) output.write(outgoing);
     }
 }
+
+// The same pool over values that already have the type it writes.
+template<class WORD, class CONFIG, unsigned POSITIONS>
+void finished_pool(hls::stream<WORD>& input, hls::stream<WORD>& output) {
+    static_assert(CONFIG::pool_height == CONFIG::stride_height && CONFIG::pool_width == 1, "Nonoverlapping temporal pool required");
+    static_assert(WORD::size == POSITIONS * CONFIG::n_filt, "Pool lane contract");
+    typename WORD::value_type maxima[CONFIG::in_width][CONFIG::n_filt];
+    #pragma HLS ARRAY_PARTITION variable=maxima complete dim=0
+PoolWords:
+    for (unsigned word = 0; word < CONFIG::in_height * CONFIG::in_width / POSITIONS; ++word) {
+        #pragma HLS PIPELINE II=1
+        const unsigned row = word / (CONFIG::in_width / POSITIONS);
+        const unsigned column = (word % (CONFIG::in_width / POSITIONS)) * POSITIONS;
+        WORD incoming = input.read();
+        WORD outgoing;
+        #pragma HLS ARRAY_PARTITION variable=outgoing complete dim=0
+        for (unsigned position = 0; position < POSITIONS; ++position) {
+            #pragma HLS UNROLL
+            for (unsigned f = 0; f < CONFIG::n_filt; ++f) {
+                #pragma HLS UNROLL
+                const typename WORD::value_type value = incoming[position * CONFIG::n_filt + f];
+                if (row % CONFIG::pool_height == 0 || value > maxima[column + position][f])
+                    maxima[column + position][f] = value;
+                outgoing[position * CONFIG::n_filt + f] = maxima[column + position][f];
+            }
+        }
+        if ((row + 1) % CONFIG::pool_height == 0) output.write(outgoing);
+    }
+}
 }
 #endif
 '''
 
 
-_FUNCTIONS = {"conv2d": "ravel::scheduled_conv", "relu": "nnet::relu", "max_pool2d": "ravel::scheduled_pool"}
+def _kind(operation):
+    return operation.rsplit("_", 1)[0]
+
+
+def finished_operations(stage):
+    """The operations whose values the convolution of a stage already writes."""
+    return tuple(stage.get("finish", {}).get("operations", ()))
 
 
 def emit_window(stage, native, payload, current_symbol, current_type, stream, observe, calls, typedefs, *, convolution_call=None):
     positions = stage["implementation"]["positions"]
-    owned = [(operation, operation.rsplit("_", 1)[0]) for operation in stage["operation_ids"]]
-    convolution = next(operation for operation, kind in owned if kind == "conv2d")
-    activation = next((operation for operation, kind in owned if kind == "relu"), None)
-    final = owned[-1][0]
-    for operation, kind in owned:
-        function = _FUNCTIONS[kind]
+    finished = finished_operations(stage)
+    convolution = stage["operation_ids"][0]
+    final = stage["operation_ids"][-1]
+    for operation in stage["operation_ids"]:
+        kind = _kind(operation)
+        if operation in finished and kind != "max_pool2d":
+            continue
         binding = native[operation]
-        output_type = f"ravel_{operation}_window_t"
-        output_symbol = binding["output_symbol"]
-        typedefs.append(f"typedef nnet::array<{binding['output_precision_cpp']}, {stage['output']['lanes']}> {output_type};")
-        stream(output_type, output_symbol)
         config = binding["config_symbol"]
-        if operation == activation:
-            config = config.replace("config", "relu_config")
-        arguments = f"{current_symbol}, {output_symbol}"
-        template = f"{current_type}, {output_type}, {config}"
-        if operation != activation:
-            template += f", {positions}"
+        # The convolution writes the type and the values of the last operation it finishes.
+        written = finished[-1] if operation == convolution and finished else operation
+        output_type = f"ravel_{written}_window_t"
+        output_symbol = native[written if _kind(written) != "max_pool2d" else operation]["output_symbol"]
+        if operation == convolution or operation not in finished:
+            typedefs.append(f"typedef nnet::array<{native[written]['output_precision_cpp']}, {stage['output']['lanes']}> {output_type};")
+        stream(output_type, output_symbol)
         if operation == convolution:
-            arguments += f", {payload[f'{operation}:weight'].symbol}, {payload[f'{operation}:bias'].symbol}"
-        calls.append(convolution_call(stage, binding, payload, current_symbol, current_type, output_symbol, output_type)
-                     if operation == convolution and convolution_call else f"    {function}<{template}>({arguments});")
-        if operation != final:
-            observe(f"{operation}:out0", output_symbol, binding["output_shape"])
+            calls.append(convolution_call(stage, binding, payload, current_symbol, current_type, output_symbol, output_type)
+                         if convolution_call else
+                         f"    ravel::scheduled_conv<{current_type}, {output_type}, {config}, {positions}>({current_symbol}, "
+                         f"{output_symbol}, {payload[f'{operation}:weight'].symbol}, {payload[f'{operation}:bias'].symbol});")
+        elif operation in finished:
+            calls.append(f"    ravel::finished_pool<{output_type}, {config}, {positions}>({current_symbol}, {output_symbol});")
+        elif kind == "relu":
+            calls.append(f"    nnet::relu<{current_type}, {output_type}, {config.replace('config', 'relu_config')}>({current_symbol}, {output_symbol});")
+        else:
+            calls.append(f"    ravel::scheduled_pool<{current_type}, {output_type}, {config}, {positions}>({current_symbol}, {output_symbol});")
+        # Values finished for the pool are no output of an operation of the model.
+        if operation != final and written != final and _kind(written) != "max_pool2d":
+            observe(f"{written}:out0", output_symbol, native[written]["output_shape"])
         current_symbol, current_type = output_symbol, output_type
     return current_symbol, current_type
+
+
+def finish_struct(stage, native):
+    """The type a convolution computes and the operations it applies before the stream."""
+    finished = finished_operations(stage)
+    if not finished:
+        return ""
+    convolution, activation = native[stage["operation_ids"][0]], native[finished[0]]
+    result = native[finished[-1]]["output_precision_cpp"]
+    compared = f"        {native[finished[-1]]['config_symbol']}::accum_t compared = rectified;\n" if len(finished) > 1 else ""
+    return (f"namespace ravel {{\ntemplate<> struct convolution_output<{convolution['config_symbol']}, {result}> {{\n"
+            f"    typedef {convolution['output_precision_cpp']} type;\n"
+            f"    static {result} finish(type value) {{\n        #pragma HLS INLINE\n"
+            f"        {activation['output_precision_cpp']} rectified = 0;\n        if (value > 0) rectified = value;\n{compared}"
+            f"        return {'compared' if compared else 'rectified'};\n    }}\n}};\n}}\n")
 
 
 from .affine import emit_affine

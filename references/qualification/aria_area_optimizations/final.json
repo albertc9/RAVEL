@@ -1,0 +1,576 @@
+[
+ {
+  "c_verification": "passed",
+  "corpus_samples": {
+   "supplied": 1000
+  },
+  "files": {
+   "csynth.xml": "04f36b9cecb914e0f5746940abb1e25ea56a964a3c98e645de3e09da9d65fd82",
+   "ooc/binding.json": "3c0982f511f03e7aea51df4396451fc6c11d63e0480082efbb440106aeab3f87",
+   "ooc/timing.rpt": "949aae72e29691a8356c1e2d91c291e73b800986cd3e1d7dd021ae73630998e0",
+   "ooc/utilization.rpt": "f5ffa123b20ff7162f307bac816752ab9c4a334753f49f6d1441be6b4429339e",
+   "ooc/utilization_hierarchical.rpt": "701b94dad095a309076195368124b8fa6aeaeb7470995db0979d75fd85beb9cf",
+   "rtl_protocol.json": "0d6cb02b50bcb6e6da6836349bc6f334d9c3738fbd17312fcaa52f49e3576faa"
+  },
+  "ii": 68,
+  "implementation_commit": "70b0b2f",
+  "latency": 81,
+  "manifest_schema_version": 10,
+  "manifest_sha256": "8842c30593836619ed3c955850c1f55f3748600a94362ceca4fd05bf4253645e",
+  "model": "trained narrow model of 2026-11-30, before the area optimizations",
+  "ooc": {
+   "capacity": {
+    "DSP": 1824,
+    "FF": 433920,
+    "LUT": 216960
+   },
+   "resources": {
+    "BRAM_TILES": 15.0,
+    "DSP": 128.0,
+    "FF": 33235.0,
+    "LUT": 51496.0
+   },
+   "timing": {
+    "target_clock_ns": 5.0,
+    "tns_ns": 0.0,
+    "wns_ns": 0.281
+   },
+   "utilization_percent": {
+    "DSP": 7.02,
+    "FF": 7.66,
+    "LUT": 23.74
+   }
+  },
+  "predicted_frame_cycles": 80,
+  "predicted_resources": {
+   "policy": "constant-matrix-structural-envelope-v1",
+   "status": "predicted",
+   "units": {
+    "BRAM": "18-Kib-blocks"
+   },
+   "values": {
+    "BRAM": 46,
+    "DSP": 720,
+    "FF": 60660,
+    "LUT": 71992
+   }
+  },
+  "project": "cmp_narrow_dsp",
+  "qualification_sha256": "e81c8e681d6580bbb32645afa42903b48bf2307a03d7a6f810eab808272ce801",
+  "rtl_cosimulation": "passed",
+  "rtl_protocol": {
+   "completed_samples": 103,
+   "input_gap_cycles": 474,
+   "output_stall_cycles": 96,
+   "reset_aborts": 1,
+   "status": "passed"
+  },
+  "search_status": "complete",
+  "selection_reason": "lowest-lut-within-ii-target",
+  "source_closure_sha256": "ef08de871078d48637155a9526d2526bd77d77b7260479e88cd31260a1025444",
+  "stage_boundaries": "passed",
+  "stages": [
+   {
+    "operation_ids": [
+     "conv2d_0",
+     "relu_0",
+     "max_pool2d_0"
+    ],
+    "strategy": "phara"
+   },
+   {
+    "arithmetic_schedule": {
+     "engines": 4,
+     "id": "phased-position-engines",
+     "reuse_factor": 1
+    },
+    "graph_summary": {
+     "add_nodes": 98,
+     "constant_nodes": 5,
+     "convolution_rows": 1,
+     "depth": 7,
+     "filter_lanes": 12,
+     "input_rows": 84,
+     "max_fanout": 5,
+     "negate_nodes": 22,
+     "output_values": 12,
+     "shared_pair_uses": 0,
+     "shared_product_uses": 0,
+     "shift_nodes": 145,
+     "subtract_nodes": 85
+    },
+    "operation_ids": [
+     "conv2d_1"
+    ],
+    "positions": 4,
+    "sharing_policy_version": 1,
+    "strategy": "aria-affine-window"
+   },
+   {
+    "arithmetic_schedule": {
+     "engines": 2,
+     "id": "phased-position-engines",
+     "reuse_factor": 2
+    },
+    "graph_summary": {
+     "add_nodes": 198,
+     "constant_nodes": 11,
+     "convolution_rows": 1,
+     "depth": 7,
+     "filter_lanes": 16,
+     "input_rows": 12,
+     "max_fanout": 12,
+     "negate_nodes": 49,
+     "output_values": 16,
+     "shared_pair_uses": 11,
+     "shared_product_uses": 30,
+     "shift_nodes": 52,
+     "subtract_nodes": 92
+    },
+    "operation_ids": [
+     "conv2d_2",
+     "relu_1",
+     "max_pool2d_1"
+    ],
+    "positions": 4,
+    "sharing_policy_version": 1,
+    "strategy": "aria-affine-window"
+   },
+   {
+    "operation_ids": [
+     "reshape_0"
+    ],
+    "strategy": "identity-layout-view"
+   },
+   {
+    "dense": {
+     "multipliers": 256,
+     "packing": {
+      "field_bits": 8,
+      "id": "shared-input-multiplier",
+      "products_per_multiplier": 2,
+      "version": 1
+     },
+     "products": 512,
+     "steps": 56
+    },
+    "operation_ids": [
+     "dense_0"
+    ],
+    "strategy": "aria-dense-matrix"
+   },
+   {
+    "operation_ids": [
+     "relu_2",
+     "dense_1"
+    ],
+    "strategy": "hls4ml-head-tail"
+   }
+  ],
+  "target_ii": 90
+ },
+ {
+  "c_verification": "passed",
+  "corpus_samples": {
+   "supplied": 1000
+  },
+  "files": {
+   "csynth.xml": "d17770f64318409a8ebd027338d9b92733428f00910da004de639fb2be39057d",
+   "ooc/binding.json": "5b7cb754ce2eb842a2e8b2f2d7c33252f71bd818cf19462cc68952b191ae190c",
+   "ooc/timing.rpt": "22ab7883a29f98e9a5e9a27094bdaa5b2292b815b39370ba6ad07dce7f766bee",
+   "ooc/utilization.rpt": "749b2816cac8076a64bcea3a99a7f3ed5e34f105dfe980b7605945b9913130a3",
+   "ooc/utilization_hierarchical.rpt": "ad7a2757cf01638a1996a1f45d7d93dfbb44088c37fbe6ed50d5634a736ef7b5",
+   "rtl_protocol.json": "247c7d2420b289376968d910c7f75e9476fb6e43ee6cf263e87798d51d4a25bb"
+  },
+  "ii": 68,
+  "implementation_commit": "e51edc7",
+  "latency": 77,
+  "manifest_schema_version": 10,
+  "manifest_sha256": "0fd6aaaf553afbd0b5ffecd6d56d82d01da396dd9fc9d5bbfcd7d0615756c477",
+  "model": "trained narrow model of 2026-11-30",
+  "ooc": {
+   "capacity": {
+    "DSP": 1824,
+    "FF": 433920,
+    "LUT": 216960
+   },
+   "resources": {
+    "BRAM_TILES": 22.0,
+    "DSP": 148.0,
+    "FF": 24764.0,
+    "LUT": 28963.0
+   },
+   "timing": {
+    "target_clock_ns": 5.0,
+    "tns_ns": 0.0,
+    "wns_ns": 0.496
+   },
+   "utilization_percent": {
+    "DSP": 8.11,
+    "FF": 5.71,
+    "LUT": 13.35
+   }
+  },
+  "predicted_frame_cycles": 70,
+  "predicted_resources": {
+   "policy": "constant-matrix-structural-envelope-v2",
+   "status": "predicted",
+   "units": {
+    "BRAM": "18-Kib-blocks"
+   },
+   "values": {
+    "BRAM": 72,
+    "DSP": 256,
+    "FF": 53502,
+    "LUT": 37838
+   }
+  },
+  "project": "area2_n01_t90",
+  "qualification_sha256": "edabbca548c6dd3f8bc545250e1715aa9017138c855adcff86bb546f49bdf398",
+  "rtl_cosimulation": "passed",
+  "rtl_protocol": {
+   "completed_samples": 103,
+   "input_gap_cycles": 474,
+   "output_stall_cycles": 99,
+   "reset_aborts": 1,
+   "status": "passed"
+  },
+  "search_status": "complete",
+  "selection_reason": "lowest-lut-within-ii-target",
+  "source_closure_sha256": "124a1bf6561853371050b90ff276739de1104c4585dfcea181237ad4436db688",
+  "stage_boundaries": "passed",
+  "stages": [
+   {
+    "graph_summary": {
+     "add_nodes": 108,
+     "constant_nodes": 6,
+     "convolution_rows": 2,
+     "depth": 6,
+     "filter_lanes": 12,
+     "input_rows": 9,
+     "max_fanout": 14,
+     "negate_nodes": 3,
+     "output_values": 24,
+     "shared_pair_uses": 150,
+     "shared_product_uses": 20,
+     "shift_nodes": 103,
+     "subtract_nodes": 106
+    },
+    "operation_ids": [
+     "conv2d_0",
+     "relu_0",
+     "max_pool2d_0"
+    ],
+    "sharing_policy_version": 2,
+    "strategy": "phara"
+   },
+   {
+    "arithmetic_schedule": {
+     "engines": 2,
+     "id": "interleaved-position-engines",
+     "reuse_factor": 2
+    },
+    "graph_summary": {
+     "add_nodes": 69,
+     "constant_nodes": 5,
+     "convolution_rows": 1,
+     "depth": 6,
+     "filter_lanes": 12,
+     "input_rows": 84,
+     "max_fanout": 5,
+     "negate_nodes": 3,
+     "output_values": 12,
+     "shared_pair_uses": 35,
+     "shared_product_uses": 0,
+     "shift_nodes": 83,
+     "subtract_nodes": 79
+    },
+    "operation_ids": [
+     "conv2d_1"
+    ],
+    "positions": 4,
+    "sharing_policy_version": 2,
+    "strategy": "aria-affine-window"
+   },
+   {
+    "arithmetic_schedule": {
+     "engines": 2,
+     "id": "phased-position-engines",
+     "reuse_factor": 2
+    },
+    "finish": [
+     "relu_1",
+     "max_pool2d_1"
+    ],
+    "graph_summary": {
+     "add_nodes": 104,
+     "constant_nodes": 11,
+     "convolution_rows": 1,
+     "depth": 6,
+     "filter_lanes": 16,
+     "input_rows": 12,
+     "max_fanout": 9,
+     "negate_nodes": 5,
+     "output_values": 16,
+     "shared_pair_uses": 129,
+     "shared_product_uses": 30,
+     "shift_nodes": 87,
+     "subtract_nodes": 88
+    },
+    "operation_ids": [
+     "conv2d_2",
+     "relu_1",
+     "max_pool2d_1"
+    ],
+    "positions": 4,
+    "sharing_policy_version": 2,
+    "strategy": "aria-affine-window"
+   },
+   {
+    "operation_ids": [
+     "reshape_0"
+    ],
+    "strategy": "identity-layout-view"
+   },
+   {
+    "dense": {
+     "multipliers": 128,
+     "packing": {
+      "accumulator_shift": 0,
+      "field_bits": 7,
+      "id": "exact-range-fields",
+      "input_codes": [
+       0,
+       7
+      ],
+      "products_per_multiplier": 4,
+      "spacing_bits": 8,
+      "summed_lanes": 2,
+      "version": 1,
+      "weight_bits": 3
+     },
+     "products": 512,
+     "steps": 56
+    },
+    "multipliers": {
+     "planned": 128,
+     "synthesized": 128
+    },
+    "operation_ids": [
+     "dense_0"
+    ],
+    "strategy": "aria-dense-matrix"
+   },
+   {
+    "operation_ids": [
+     "relu_2",
+     "dense_1"
+    ],
+    "strategy": "hls4ml-head-tail"
+   }
+  ],
+  "target_ii": 90
+ },
+ {
+  "c_verification": "passed",
+  "corpus_samples": {
+   "supplied": 1000
+  },
+  "files": {
+   "csynth.xml": "7aeaa7a3c65683373bca7c866df78711af596e5e6fa8cbd34ae94f827c7bdc91",
+   "ooc/binding.json": "4a7fb5d69064c978a82ef837db1c123796b154939245f81757ed19b4dd574ee7",
+   "ooc/timing.rpt": "56f44dfb7b5429fdfbb6a9cf211e328cd94f0e84a06c8af0fe9cb1c4260f77a6",
+   "ooc/utilization.rpt": "656b30d66f31e10aba59d432264938a937b908d0e61982b2a5f131e344aea22e",
+   "ooc/utilization_hierarchical.rpt": "e4673edd8d339e2f0af22f41033d8a04d7c89d729bac457e28fc4a021b20098f",
+   "rtl_protocol.json": "b4f8611e1f9ef8fe81709a10a710bfaaa8f18f21bab7656774a2952454556416"
+  },
+  "ii": 68,
+  "implementation_commit": "e51edc7",
+  "latency": 77,
+  "manifest_schema_version": 10,
+  "manifest_sha256": "c03c97fb3aefadb21605068b33fe6a5efe85a273c0409f2d8ccfbff4cd74ed66",
+  "model": "package model 17, trained",
+  "ooc": {
+   "capacity": {
+    "DSP": 1824,
+    "FF": 433920,
+    "LUT": 216960
+   },
+   "resources": {
+    "BRAM_TILES": 40.0,
+    "DSP": 275.0,
+    "FF": 30228.0,
+    "LUT": 34057.0
+   },
+   "timing": {
+    "target_clock_ns": 5.0,
+    "tns_ns": 0.0,
+    "wns_ns": 0.351
+   },
+   "utilization_percent": {
+    "DSP": 15.08,
+    "FF": 6.97,
+    "LUT": 15.7
+   }
+  },
+  "predicted_frame_cycles": 70,
+  "predicted_resources": {
+   "policy": "constant-matrix-structural-envelope-v2",
+   "status": "predicted",
+   "units": {
+    "BRAM": "18-Kib-blocks"
+   },
+   "values": {
+    "BRAM": 128,
+    "DSP": 384,
+    "FF": 53852,
+    "LUT": 39396
+   }
+  },
+  "project": "area2_m17_t90",
+  "qualification_sha256": "a13233d4da1db41710d194a5e94464f13f50425cdd18e4b68386c4ed284bd3cf",
+  "rtl_cosimulation": "passed",
+  "rtl_protocol": {
+   "completed_samples": 91,
+   "input_gap_cycles": 420,
+   "output_stall_cycles": 75,
+   "reset_aborts": 1,
+   "status": "passed"
+  },
+  "search_status": "complete",
+  "selection_reason": "lowest-lut-within-ii-target",
+  "source_closure_sha256": "4760752eeadfcbe7d78917002e31732a79104089e9b977042b3d29cdd82e143b",
+  "stage_boundaries": "passed",
+  "stages": [
+   {
+    "graph_summary": {
+     "add_nodes": 101,
+     "constant_nodes": 11,
+     "convolution_rows": 2,
+     "depth": 6,
+     "filter_lanes": 12,
+     "input_rows": 9,
+     "max_fanout": 14,
+     "negate_nodes": 5,
+     "output_values": 24,
+     "shared_pair_uses": 133,
+     "shared_product_uses": 33,
+     "shift_nodes": 79,
+     "subtract_nodes": 84
+    },
+    "operation_ids": [
+     "conv2d_0",
+     "relu_0",
+     "max_pool2d_0"
+    ],
+    "sharing_policy_version": 2,
+    "strategy": "phara"
+   },
+   {
+    "arithmetic_schedule": {
+     "engines": 2,
+     "id": "interleaved-position-engines",
+     "reuse_factor": 2
+    },
+    "graph_summary": {
+     "add_nodes": 70,
+     "constant_nodes": 6,
+     "convolution_rows": 1,
+     "depth": 5,
+     "filter_lanes": 12,
+     "input_rows": 84,
+     "max_fanout": 4,
+     "negate_nodes": 1,
+     "output_values": 12,
+     "shared_pair_uses": 30,
+     "shared_product_uses": 0,
+     "shift_nodes": 69,
+     "subtract_nodes": 60
+    },
+    "operation_ids": [
+     "conv2d_1"
+    ],
+    "positions": 4,
+    "sharing_policy_version": 2,
+    "strategy": "aria-affine-window"
+   },
+   {
+    "arithmetic_schedule": {
+     "engines": 2,
+     "id": "phased-position-engines",
+     "reuse_factor": 2
+    },
+    "finish": [
+     "relu_1",
+     "max_pool2d_1"
+    ],
+    "graph_summary": {
+     "add_nodes": 103,
+     "constant_nodes": 10,
+     "convolution_rows": 1,
+     "depth": 6,
+     "filter_lanes": 16,
+     "input_rows": 12,
+     "max_fanout": 10,
+     "negate_nodes": 1,
+     "output_values": 16,
+     "shared_pair_uses": 127,
+     "shared_product_uses": 28,
+     "shift_nodes": 93,
+     "subtract_nodes": 96
+    },
+    "operation_ids": [
+     "conv2d_2",
+     "relu_1",
+     "max_pool2d_1"
+    ],
+    "positions": 4,
+    "sharing_policy_version": 2,
+    "strategy": "aria-affine-window"
+   },
+   {
+    "operation_ids": [
+     "reshape_0"
+    ],
+    "strategy": "identity-layout-view"
+   },
+   {
+    "dense": {
+     "multipliers": 256,
+     "packing": {
+      "accumulator_shift": 0,
+      "field_bits": 17,
+      "id": "exact-range-fields",
+      "input_codes": [
+       0,
+       1023
+      ],
+      "products_per_multiplier": 2,
+      "spacing_bits": 20,
+      "summed_lanes": 2,
+      "version": 1,
+      "weight_bits": 7
+     },
+     "products": 512,
+     "steps": 56
+    },
+    "multipliers": {
+     "planned": 256,
+     "synthesized": 256
+    },
+    "operation_ids": [
+     "dense_0"
+    ],
+    "strategy": "aria-dense-matrix"
+   },
+   {
+    "operation_ids": [
+     "relu_2",
+     "dense_1"
+    ],
+    "strategy": "hls4ml-head-tail"
+   }
+  ],
+  "target_ii": 90
+ }
+]

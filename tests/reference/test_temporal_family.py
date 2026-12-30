@@ -120,7 +120,7 @@ def test_composed_two_block_project_is_bit_exact_against_its_clean_baseline(tmp_
     assert "firmware/nnet_utils/nnet_conv2d_stream.h" not in owned
 
 
-def test_calibrated_window_conversion_preserves_intermediate_and_final_codes(tmp_path):
+def test_calibrated_window_conversion_preserves_the_codes_of_its_boundaries(tmp_path):
     project = convert(make_temporal_model(height=64, width=2, filters=3), tmp_path / "window", {
         "HLS": {"Part": "xcku5p-ffvb676-2-e", "ClockPeriod": 5},
         "Optimization": {"TemporalPacking": 2, "DenseParallelism": 1},
@@ -132,9 +132,7 @@ def test_calibrated_window_conversion_preserves_intermediate_and_final_codes(tmp
     assert project.status["correctness_verification"] == "passed"
     boundaries = project.manifest["verification"]["stage_boundaries"]
     assert boundaries["status"] == "passed"
-    assert {entry["tensor_id"] for entry in boundaries["observations"]} >= {
-        "conv2d_1:out0", "relu_1:out0", "max_pool2d_1:out0", "dense_0:out0",
-    }
+    assert {entry["tensor_id"] for entry in boundaries["observations"]} >= {"max_pool2d_1:out0", "dense_0:out0"}
 
 
 def test_search_reports_resource_predictions_and_rejects_an_impossible_core_limit():
@@ -207,7 +205,7 @@ def test_unattainable_ii_target_retains_a_feasible_plan_and_reports_the_shortfal
 
 def test_analysis_exposes_proven_constant_arithmetic_choices_for_both_convolutions():
     report = analyze(make_temporal_model(height=256, width=4, filters=3, kernel=5, stride=3), {
-        "HLS": {"Part": "xcku5p-ffvb676-2-e", "ClockPeriod": 4},
+        "HLS": {},
         "Optimization": {"TemporalPacking": 8, "DenseParallelism": 4},
     }).to_dict()
     choices = [arithmetic for candidate in report["optimization_search"]["candidates"]
@@ -330,6 +328,30 @@ def test_refresh_retains_the_generation_and_arithmetic_schedule_of_a_real_aria17
     assert [stage["strategy"] for stage in stages] == [stage["strategy"] for stage in original.manifest["resolved_design"]["stages"]]
     assert stages[1]["arithmetic_schedule"] == original.manifest["resolved_design"]["stages"][1]["arithmetic_schedule"]
     assert renewed.manifest["architecture_envelope_sha256"] == original.manifest["architecture_envelope_sha256"]
+    # The recorded graph is rebuilt by the sharing policy that made it.
+    recorded = [stage.get("arithmetic") for stage in original.manifest["resolved_design"]["stages"]]
+    assert {item["policy"]["version"] for item in recorded if item} == {1}
+    assert [stage.get("arithmetic") for stage in stages] == recorded
+
+
+def test_new_constant_matrices_share_digits_and_keep_that_policy_on_refresh(tmp_path):
+    from ravel_hls import refresh
+
+    model = Path(__file__).parent / "fixtures/two_block_k5s3_c3.keras"
+    project = convert(model, tmp_path / "shared_digits", {
+        "HLS": {"Part": "xcku5p-ffvb676-2-e", "ClockPeriod": 5},
+        "Verification": {"Mode": "required", "Samples": 8},
+    })
+    built = [stage["arithmetic"] for stage in project.manifest["resolved_design"]["stages"] if stage.get("arithmetic")]
+    assert built
+    assert {(item["policy"]["version"], item["dsp_product_budget"]) for item in built} == {(2, 0)}
+    assert project.manifest["verification"]["transformation_equivalence"] == "passed"
+
+    renewed = refresh(project, model)
+
+    assert [stage["arithmetic"] for stage in renewed.manifest["resolved_design"]["stages"]
+            if stage.get("arithmetic")] == built
+    assert renewed.manifest["architecture_envelope_sha256"] == project.manifest["architecture_envelope_sha256"]
 
 
 def test_supplied_vectors_augment_the_mandatory_corpus_and_rtl_uses_the_builtin_vectors(tmp_path):

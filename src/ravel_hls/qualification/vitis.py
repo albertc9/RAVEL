@@ -10,7 +10,7 @@ from typing import Any
 import xml.etree.ElementTree as ET
 
 from ..exceptions import ProjectGenerationError, VerificationError
-from ..identity import QUALIFICATION_SCHEMA_VERSION
+from ..identity import MANIFEST_SCHEMA_VERSION, QUALIFICATION_SCHEMA_VERSION
 from ..project import RavelProject, open_project
 
 
@@ -80,10 +80,10 @@ def import_vitis_reports(
     """Parse a completed Vitis report tree and atomically attach its measurements."""
 
     project_view = project if isinstance(project, RavelProject) else open_project(project)
-    if project_view.manifest.get("schema_version") not in {2, 3, 4, 5, 6, 7, 8, 9}:
+    if project_view.manifest.get("schema_version") not in range(2, MANIFEST_SCHEMA_VERSION + 1):
         raise ProjectGenerationError(
             "Vitis evidence can only be recorded for a schema-v2 through "
-            "schema-v7 project"
+            f"schema-v{MANIFEST_SCHEMA_VERSION} project"
         )
     if project_view.status.get("source_integrity") != "clean":
         raise VerificationError(
@@ -465,9 +465,11 @@ def _composed_stage_evidence(report_root, design, version, part, clock):
         except (OSError, ET.ParseError):
             continue
         reports.append((path, root))
+    planned = {stage["operation_ids"][0]: stage["dense"]
+               for stage in design.get("stages", ()) if stage.get("dense")}
     stages, used = {}, []
     for binding in bindings:
-        functions = []
+        functions, multipliers = [], 0
         for selector in binding["functions"]:
             matches = [(path, root) for path, root in reports
                        if ((top := root.findtext("./UserAssignments/TopModelName", "").strip()) == selector["name"]
@@ -486,5 +488,16 @@ def _composed_stage_evidence(report_root, design, version, part, clock):
                                   "loops": [{"name": loop.tag, "pipeline_ii": int(loop.findtext("PipelineII"))}
                                             for loop in root.findall("./PerformanceEstimates/SummaryOfLoopLatency/*") if loop.findtext("PipelineII") is not None]})
                 used.append(path)
+                if binding["stage_id"] in planned:
+                    multipliers += int(_required_text(root, "./AreaEstimates/Resources/DSP"))
         stages[binding["stage_id"]] = {"functions": functions, "realization": binding.get("realization", "measured")}
+        if binding["stage_id"] in planned:
+            # HLS can ignore a binding, which neither C verification nor CoSim
+            # shows. A plain product wider than one multiplier takes several.
+            dense = planned[binding["stage_id"]]
+            expected = dense["multipliers"]
+            if multipliers < expected or (multipliers > expected and (dense.get("packing") or dense.get("logic"))):
+                raise ProjectGenerationError(
+                    f"The plan gives {binding['stage_id']} {expected} multipliers, but Vitis built {multipliers}")
+            stages[binding["stage_id"]]["multipliers"] = {"planned": expected, "synthesized": multipliers}
     return stages, used

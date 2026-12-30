@@ -80,3 +80,19 @@ def test_sample_request_cannot_remove_mandatory_extrema_or_quantization_neighbor
     constant_codes = {int(values[0, 0] * 16) for values in corpus.inputs if np.all(values == values[0, 0])}
     assert {-127, 127, -5, -4, -3, 0, 3, 4, 5} <= constant_codes
     assert "seeded_random" in corpus.record["patterns"]
+
+
+@pytest.mark.parametrize("rounding, expected", [
+    ("RND", [1, -1, 2, 0]), ("RND_CONV", [0, -2, 2, 0]), ("TRN", [0, -2, 1, -1])])
+def test_supplied_inputs_follow_the_rounding_of_the_input_type(rounding, expected):
+    from ravel_hls.verification.corpora import prepare_corpora
+
+    numeric = {"kind": "fixed", "width": 8, "integer": 8, "signed": True,
+               "rounding": rounding, "saturation": "SAT", "saturation_bits": 0}
+    facts = {"operations": [{"id": "input_0", "kind": "input", "outputs": [
+        {"id": "input_0:out0", "shape": [4, 1], "numeric_type": numeric}]}]}
+    values = np.array([[[0.5], [-1.5], [1.5], [-0.25]]])
+
+    supplied = prepare_corpora(RavelConfig({"Verification": {"Samples": 1}}), values, facts)[1]
+
+    assert supplied.inputs.reshape(-1).tolist() == expected

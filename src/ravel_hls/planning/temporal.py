@@ -6,8 +6,9 @@ from .calibration import WINDOW_COST_PROFILE
 from dataclasses import replace
 from heapq import heappop, heappush
 from math import prod
-from .arithmetic import constant_arithmetic
+from .arithmetic import constant_arithmetic, dense_operands
 from .bridges import LOSSLESS_BRIDGES
+from .windows import finished_values
 from .strategies import StageContext, StageRequest, TEMPORAL_STRATEGIES
 from .search import SearchReport, plan_identity, search_candidate_limit
 from .resources import constraint_report, estimate_resources, rejection_reasons
@@ -46,7 +47,9 @@ def plan_temporal_chain(chain: TemporalChain, *, temporal_packing: int,
         block, parameters, native, paired=index == 0 and input_strategy == "phara"))
         for index, block in enumerate(chain.blocks))
     context = StageContext(chain.blocks[0].input.id, input_strategy, temporal_packing,
-                           dense_parallelism, input_cycles, dense_cycles, part, clock_period, arithmetic)
+                           dense_parallelism, input_cycles, dense_cycles, part, clock_period, arithmetic,
+                           dense_operands(chain, parameters, native),
+                           tuple((block.convolution.id, finished_values(block, native)) for block in chain.blocks))
     findings = []
     def candidates(request):
         evaluations = [strategy.evaluate(request) for strategy in sorted(strategies, key=lambda entry: (entry.id, entry.version))]
@@ -68,7 +71,7 @@ def plan_temporal_chain(chain: TemporalChain, *, temporal_packing: int,
     if enumerated_head:
         domains.append(heads)
     # Always evaluate the legal incumbent before bounded alternatives. Bounds
-    # never authorize selecting an illegal or uncalibrated replacement.
+    # never authorize selecting an illegal or unpredicted replacement.
     generated = prod(len(domain) for domain in domains)
     limit = search_candidate_limit(len(chain.blocks) + enumerated_head)
     explored = tuple(bounded_combinations(domains, limit))
@@ -83,7 +86,7 @@ def plan_temporal_chain(chain: TemporalChain, *, temporal_packing: int,
         plan = resolver.resolve(domain, bridge_strategies=bridges)
         bound_reasons.extend(finding.code for finding in plan.findings if finding.code.endswith("_bound"))
         if not plan.findings:
-            if downstream.confidence == "calibrated":
+            if downstream.confidence in ("calibrated", "extrapolated"):
                 cycles = max([stage.cost.cycles + (0 if stage.implementation or stage.arithmetic or stage.dense else 16)
                               for stage in plan.stages]
                              + [WINDOW_COST_PROFILE.bridge_cycles(bridge) for bridge in plan.bridges]) + 1
@@ -93,16 +96,18 @@ def plan_temporal_chain(chain: TemporalChain, *, temporal_packing: int,
     constraints = constraint_report(part, clock_period, resource_limits or {})
     feasible = [plan for plan, estimate in zip(plans, resources) if not rejection_reasons(estimate, constraints)]
     incumbent = next((plan for plan in feasible if not any(stage.implementation for stage in plan.stages)), None)
-    calibrated = [plan for plan in feasible if all(stage.confidence in {"analytical", "calibrated"} for stage in plan.stages)]
+    predicted = [plan for plan in feasible if plan.predicted]
     estimates = {plan.identity: estimate for plan, estimate in zip(plans, resources)}
     def ranking(plan):
+        # A measured plan comes before an extrapolated one, unless only the
+        # extrapolated one meets the requested interval.
         estimate = estimates[plan.identity]
         normalized = sum(value / constraints["resource_limits"].get(name, 1)
                          for name, value in estimate.values.items() if value is not None)
         if target_ii is not None and plan.cost.cycles <= target_ii:
-            return 0, estimate.lut if estimate.lut is not None else float("inf"), normalized, plan.cost.cycles, plan_identity(plan)
-        return 1, plan.cost.cycles, normalized, plan.cost.latency, plan_identity(plan)
-    selected = min(calibrated, key=ranking, default=incumbent)
+            return 0, plan.extrapolated, estimate.lut if estimate.lut is not None else float("inf"), normalized, plan.cost.cycles, plan_identity(plan)
+        return 1, plan.extrapolated, plan.cost.cycles, normalized, plan.cost.latency, plan_identity(plan)
+    selected = min(predicted, key=ranking, default=incumbent)
     if selected is None:
         selected = ChainPlan(findings=(*findings, Finding("search.no_feasible_plan", "No selectable plan meets the requested core constraints")))
     bound_reasons.extend(finding.code for finding in findings if finding.code.endswith("_bound"))

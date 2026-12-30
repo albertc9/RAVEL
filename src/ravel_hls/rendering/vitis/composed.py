@@ -10,7 +10,7 @@ from ...domain import ParameterPayload
 from ...exceptions import ProjectGenerationError
 from ..ownership import SourceStep
 from .renderer import render_aria_project
-from .windows import LOWERINGS, SOURCE as WINDOW_SOURCE
+from .windows import LOWERINGS, SOURCE as WINDOW_SOURCE, finish_struct
 from .affine import SOURCE as AFFINE_SOURCE, matrix_struct
 from . import dense as dense_matrix
 
@@ -40,6 +40,13 @@ def render_project(path: Path, name: str, design: Mapping[str, Any], parameters:
 
     def observe(tensor_id, symbol, shape):
         calls.append(f"    // RAVEL_OBSERVE {tensor_id} {symbol} {prod(shape)}")
+
+    conversion = rendering.get("input_conversion")
+    port_type = conversion["source_type"] if conversion else current_type
+    if conversion:
+        stream(current_type, conversion["stream"])
+        calls.append(f"    nnet::convert_input<{port_type}, {current_type}, {conversion['words']}>({current_symbol}, {conversion['stream']});")
+        current_symbol = conversion["stream"]
 
     for stage in design["stages"]:
         if current_contract != stage["input"]:
@@ -139,7 +146,8 @@ def render_project(path: Path, name: str, design: Mapping[str, Any], parameters:
         *(f'#include "weights/{weight.symbol}_ravel_matrix.h"' for weight in matrix_weights),
         *(['#include "nnet_utils/ravel_windows.h"'] if generated_windows else []),
         *(['#include "nnet_utils/ravel_affine.h"'] if matrices else []),
-        f'void {name}(hls::stream<{rendering["types"]["input_wide"]}> &{input_binding["output_symbol"]}, hls::stream<{output_binding["output_type"]}> &{output_binding["output_symbol"]}) {{',
+        *filter(None, (finish_struct(stage, native) for stage in design["stages"])),
+        f'void {name}(hls::stream<{port_type}> &{input_binding["output_symbol"]}, hls::stream<{output_binding["output_type"]}> &{output_binding["output_symbol"]}) {{',
         f'    #pragma HLS INTERFACE axis port={input_binding["output_symbol"]},{output_binding["output_symbol"]}',
         '    #pragma HLS DATAFLOW', '#ifndef __SYNTHESIS__', '    static bool loaded = false;',
         '    if (!loaded) {', *loads, '        loaded = true;', '    }', '#endif',
